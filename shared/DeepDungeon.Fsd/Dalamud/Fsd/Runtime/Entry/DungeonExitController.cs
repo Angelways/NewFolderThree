@@ -225,11 +225,17 @@ internal sealed class DungeonExitController(bool returnToEntrance, uint entrance
 
     private static global::Dalamud.Game.ClientState.Objects.Types.IGameObject? FindResultExit(RunContext context)
     {
-        if (!context.TerminalRoomObserved || context.TerminalRewardsRequired || !context.DutyCompletionObserved ||
-            !Potd200RewardPolicy.IsTerminal(context.Duty.DungeonId, context.Duty.Floor)) return null;
+        if (!context.TerminalRoomObserved || context.TerminalRewardsRequired || !context.DutyCompletionObserved)
+            return null;
+        uint dungeon = context.Duty.DungeonId;
+        int floor = context.Duty.Floor;
+        uint exitId = Potd200RewardPolicy.IsTerminal(dungeon, floor) ? Potd200RewardPolicy.ExitBaseId
+            : ResultAltarPolicy.TryGet(dungeon, floor, out var altar) && altar.Evidence == ResultAltarEvidence.NewExit
+                ? ResultAltarPolicy.ExitBaseId : 0;
+        if (exitId == 0) return null;
         foreach (var obj in Service.GameObjects)
             if (obj.ObjectKind == global::Dalamud.Game.ClientState.Objects.Enums.ObjectKind.EventObj &&
-                obj.BaseId == Potd200RewardPolicy.ExitBaseId && obj.IsTargetable) return obj;
+                obj.BaseId == exitId && obj.IsTargetable) return obj;
         return null;
     }
 

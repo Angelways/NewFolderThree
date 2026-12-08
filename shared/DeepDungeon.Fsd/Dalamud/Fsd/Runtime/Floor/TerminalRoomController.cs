@@ -174,16 +174,14 @@ internal sealed partial class TerminalRoomController
             _resultExitBefore, exit?.GameObjectId ?? 0, context.DutyFailureObserved))
         {
             _resultAltarComplete = true;
-            bool stayInDuty = context.Duty.DungeonId == DungeonCatalog.HeavenOnHigh.DutyDungeonId ||
-                context.FarmingPlan?.HoldAfterClear == true;
-            FinishResult(stayInDuty);
+            FinishResult();
             RecordReplayEvent("result-altar-completed", new
             {
                 altar.GameObjectId, altar.BaseId, before = _resultAltarCompletionBefore,
                 after = context.DutyCompletionSequence, evidence = profile.Evidence.ToString(),
                 exitBefore = _resultExitBefore, exitNow = exit?.GameObjectId
             });
-            Service.Log.Info($"[ResultRoom] Dungeon {context.Duty.DungeonId} altar {altar.BaseId} confirmed by {profile.Evidence}; stayInDuty={stayInDuty}.");
+            Service.Log.Info($"[ResultRoom] Dungeon {context.Duty.DungeonId} altar {altar.BaseId} confirmed by {profile.Evidence}; stayInDuty={context.TerminalStayRequested}.");
             return;
         }
         if ((now - _resultStarted).TotalSeconds > 60)
@@ -231,16 +229,16 @@ internal sealed partial class TerminalRoomController
         Service.Log.Info($"[ResultRoom] Dungeon {context.Duty.DungeonId} altar interaction: id={altar.GameObjectId}, dispatched={dispatched}, reason={failure}; awaiting {profile.Evidence}.");
     }
 
-    private void FinishResult(bool stayInDuty)
+    private void FinishResult()
     {
         _navHelper.Cancel();
         _ctx.Navigator.CancelAll();
         _ctx.TerminalRewardsRequired = false;
         if (!_ctx.DutyCompletionObserved) _ctx.MarkDutyCompleted();
-        _ctx.TerminalStayRequested = stayInDuty;
-        _ctx.StatusLine = Status = stayInDuty
+        _ctx.TerminalStayRequested = _ctx.StayAfterTerminalReward;
+        _ctx.StatusLine = Status = _ctx.TerminalStayRequested
             ? $"{_ctx.Duty.Floor} 層獎勵已領取，FSD 結束。"
-            : "100層祭壇互動完成；正常退本。";
+            : $"{_ctx.Duty.Floor} 層獎勵已領取，準備退本。";
     }
 
     private void StopResultReview(string message, DateTime now)

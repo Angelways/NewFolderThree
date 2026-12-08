@@ -58,6 +58,7 @@ namespace DeepDungeon.Fsd.Dalamud.Runtime
         internal bool TerminalRoomObserved;
         internal bool TerminalReviewRequested;
         internal bool TerminalStayRequested;
+        internal bool StayAfterTerminalReward;
         internal bool AttemptAborted;
         internal string AttemptAbortReason = string.Empty;
         internal int HoardDiscoveries;

@@ -80,9 +80,6 @@ internal sealed class BossPullTimer
 
     internal bool CanAttempt(long now) => floor.HasValue && !handled && now >= nextAttempt;
 
-    internal void Attempted(long now, bool dispatched)
-    {
-        handled = dispatched;
-        nextAttempt = now + RetryMilliseconds;
-    }
+    internal void Attempted(long now) => nextAttempt = now + RetryMilliseconds;
+    internal void Confirmed() => handled = true;
 }

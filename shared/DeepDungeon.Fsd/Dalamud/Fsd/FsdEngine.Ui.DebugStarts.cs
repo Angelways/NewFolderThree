@@ -11,13 +11,14 @@ internal partial class FsdEngine
 
     private void DrawPilgrimsDebugStarts()
     {
-        ImGui.Text("���m���c�yԇ�����`�gʿģʽ��");
-        ImGui.TextWrapped("��ָ�����½���n����100�����M���δΈ��У���ѭ�h��Ո����� NPC ����ʹ�ã����пմ�n��λ��");
-        ImGui.BeginDisabled(_ddHost?.FsdActive == true || DeepDungeonHelper.IsInDeepDungeon());
+        ImGui.Text("朝聖交錯路測試起點");
+        ImGui.TextWrapped("從指定樓層建立新存檔並挑戰至 100 層。請在入口 NPC 附近使用，並準備空的存檔槽位。");
+        bool startDisabled = _ddHost?.FsdActive == true || DeepDungeonHelper.IsInDeepDungeon();
+        ImGui.BeginDisabled(startDisabled);
         foreach (var floor in PilgrimsDebugStartFloors)
         {
             if (floor != 1) ImGui.SameLine();
-            if (ImGui.Button($"��{floor}���_ʼ##pt_debug_start_{floor}"))
+            if (ImGui.Button($"從第 {floor} 層開始##pt_debug_start_{floor}"))
             {
                 // Keep normal challenge runs starting at one; these buttons use
                 // the existing run-only diagnostic checkpoint route.
@@ -25,12 +26,16 @@ internal partial class FsdEngine
                     1, 1, false, new FarmingTargets(false, true, true, false),
                     new FsdStartRequest(StopAfterFloor: 100, DiagnosticStartFloor: floor,
                         Scenario: FsdStartScenario.Farming));
-                _debugStartNotice = TryStartFarming(request, out var error)
-                    ? $"�ц������`�gʿģʽ����{floor}���_ʼ��Ŀ��100�ӡ�"
-                    : $"����ʧ����{error}";
+                ConfirmPilgrimsJob(request.DungeonId, () =>
+                {
+                    _debugStartNotice = TryStartFarming(request, out var error)
+                        ? $"已啟動死靈術士模式，從第 {floor} 層挑戰至 100 層。"
+                        : $"啟動失敗：{error}";
+                }, DebugJobPopup, ref _pendingDebugJob);
             }
         }
         ImGui.EndDisabled();
+        DrawPilgrimsJobConfirmation(DebugJobPopup, ref _pendingDebugJob, startDisabled);
         if (_debugStartNotice != null) ImGui.TextWrapped(_debugStartNotice);
         ImGui.Separator();
     }

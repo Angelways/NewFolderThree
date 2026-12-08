@@ -103,12 +103,15 @@ internal partial class FsdEngine
             ImGui.TextUnformatted($"第 {checkpoint.Slot.StartFloor} 層 · 存檔 {checkpoint.Slot.Index + 1} · {time}");
             ImGui.PushID(path);
             ImGui.BeginDisabled(busy);
-            if (ImGui.Button("繼續此存檔"))
-                ResumeProgression(checkpoint, path);
+            bool resume = ImGui.Button("繼續此存檔");
             ImGui.EndDisabled();
             ImGui.PopID();
+            if (resume)
+                ConfirmPilgrimsJob(checkpoint.Plan.DungeonId, () => ResumeProgression(checkpoint, path),
+                    ResumeJobPopup, ref _pendingResumeJob);
             ImGui.Separator();
         }
+        DrawPilgrimsJobConfirmation(ResumeJobPopup, ref _pendingResumeJob, busy);
         if (_resumeNotice is { } notice)
             ImGui.TextWrapped(notice);
     }

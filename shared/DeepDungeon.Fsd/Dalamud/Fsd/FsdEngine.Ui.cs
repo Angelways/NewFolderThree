@@ -324,6 +324,7 @@ namespace DeepDungeon.Fsd.Dalamud
 						OnFarmingStartClicked();
 					ImGui.EndDisabled();
 					DrawFarmingSaveConfirmation(startDisabled);
+					DrawPilgrimsJobConfirmation(FarmingJobPopup, ref _pendingFarmingJob, startDisabled);
 					ImGui.SameLine();
 					ImGui.BeginDisabled(!fsdRunning);
 					if (ImGui.Button("停止##fsf_stop_top"))

@@ -144,6 +144,17 @@ internal static class Program
                 1, false, false, true, true, false, out _, out _, dungeon),
                 "Normal summit must not start on floor one.");
 
+            Assert(FarmingSessionPolicy.ShouldStayAfterTerminalReward(plan!, 1, false, false),
+                "A single run may finish in the terminal room after the reward is confirmed.");
+            Assert(!FarmingSessionPolicy.ShouldStayAfterTerminalReward(plan!, 2, false, false) &&
+                   !FarmingSessionPolicy.ShouldStayAfterTerminalReward(plan!, 1, true, false),
+                "Finite multi-cycle and infinite runs must exit the terminal room.");
+            Assert(!FarmingSessionPolicy.ShouldStayAfterTerminalReward(plan!, 1, false, true) &&
+                   !FarmingSessionPolicy.ShouldStayAfterTerminalReward(plan! with { StopAfterFloor = summit }, 1, false, false),
+                "An exit-and-pause request or an explicit stop floor must follow normal exit processing.");
+            Assert(FarmingSessionPolicy.ShouldStayAfterTerminalReward(plan! with { HoldAfterClear = true }, 2, false, false),
+                "An explicit hold must retain the terminal room.");
+
             for (int floor = first; floor <= summit; floor += 10)
             {
                 var result = new FarmingAttemptResult(floor, true, false, false, false);
@@ -275,10 +286,12 @@ internal static class Program
             timer.Update(true, floor, false, 0);
             Assert(!timer.CanAttempt(29_999) && timer.CanAttempt(30_000),
                 $"Boss pull must wait 30 seconds on floor {boss} of dungeon {dungeon}.");
-            timer.Attempted(30_000, dispatched: false);
+            timer.Attempted(30_000);
             Assert(!timer.CanAttempt(30_999) && timer.CanAttempt(31_000), "An unavailable target may be retried.");
-            timer.Attempted(31_000, dispatched: true);
-            Assert(!timer.CanAttempt(60_000), "A dispatched boss pull must not be repeated on the same floor.");
+            timer.Attempted(31_000);
+            Assert(timer.CanAttempt(36_000), "An interrupted boss pull may be retried after action confirmation times out.");
+            timer.Confirmed();
+            Assert(!timer.CanAttempt(60_000), "A confirmed boss pull must not be repeated on the same floor.");
 
             timer.Update(true, AtFloor(20), false, 60_000);
             timer.Update(true, floor, false, 60_000);

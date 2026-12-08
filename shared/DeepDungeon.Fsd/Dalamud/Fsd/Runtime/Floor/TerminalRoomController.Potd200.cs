@@ -117,7 +117,7 @@ internal sealed partial class TerminalRoomController
         }
         if (_resultOpened.Count > 0)
         {
-            FinishResult(stayInDuty: true);
+            FinishResult();
             return;
         }
 

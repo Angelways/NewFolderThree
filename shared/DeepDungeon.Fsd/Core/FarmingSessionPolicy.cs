@@ -8,6 +8,9 @@ public readonly record struct FarmingSessionDecision(bool CountCycle, int NextFl
 
 public static class FarmingSessionPolicy
 {
+    public static bool ShouldStayAfterTerminalReward(FarmingPlan plan, int targetCycles, bool infinite, bool pauseRequested) =>
+        plan.HoldAfterClear || !pauseRequested && plan.StopAfterFloor == null && !infinite && targetCycles == 1;
+
     public static bool ReachedStopBoundary(FarmingPlan plan, in FarmingAttemptResult result) =>
         plan.IsProgression && plan.StopAfterFloor is { } limit &&
         result.DutyCompleted && !result.DutyFailed && !result.Aborted && result.EntryFloor + 9 >= limit;

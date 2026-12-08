@@ -11,12 +11,17 @@ using FFXIVClientStructs.FFXIV.Client.Game.Character;
 using FFXIVClientStructs.FFXIV.Client.Game.Object;
 using BattleNpcSubKind = Dalamud.Game.ClientState.Objects.Enums.BattleNpcSubKind;
 using GameActionType = FFXIVClientStructs.FFXIV.Client.Game.ActionType;
+using ActionRow = Lumina.Excel.Sheets.Action;
+using SmnAction = BossMod.SMN.AID;
+using BlmAction = BossMod.BLM.AID;
 
 namespace NewFolderThree;
 
 internal sealed partial class CombatRecovery : IDisposable
 {
     private const uint MachinistJobId = 31;
+    private const uint SummonerJobId = 27;
+    private const uint BlackMageJobId = 25;
     private const uint SplitShotId = 2866;
     private const uint HeatedSplitShotId = 7411;
     // Action sheet cooldown group 58 is zero-based in ActionManager.
@@ -28,6 +33,7 @@ internal sealed partial class CombatRecovery : IDisposable
     private readonly ICondition conditions;
     private readonly IObjectTable objects;
     private readonly ITargetManager targets;
+    private readonly IDataManager gameData;
     private readonly Hook<ActionEffectHandler.Delegates.Receive> effectHook;
     private readonly ConcurrentQueue<ObservedAction> effects = new();
     private readonly CombatTimer timer = new();
@@ -50,12 +56,14 @@ internal sealed partial class CombatRecovery : IDisposable
         ICondition conditions,
         IObjectTable objects,
         ITargetManager targets,
+        IDataManager gameData,
         IGameInteropProvider interop)
     {
         this.clientState = clientState;
         this.conditions = conditions;
         this.objects = objects;
         this.targets = targets;
+        this.gameData = gameData;
 
         effectHook = interop.HookFromAddress<ActionEffectHandler.Delegates.Receive>(
             ActionEffectHandler.Addresses.Receive.Value, ReceiveActionEffect);
@@ -91,7 +99,7 @@ internal sealed partial class CombatRecovery : IDisposable
             {
                 effects.Enqueue(new ObservedAction(
                     sourceId, header->ActionId, header->SourceSequence,
-                    header->GlobalSequence, Environment.TickCount64));
+                    header->GlobalSequence, header->AnimationTargetId.Id, Environment.TickCount64));
             }
         }
         finally
@@ -135,7 +143,7 @@ internal sealed partial class CombatRecovery : IDisposable
                 ProcessEffect(manager, effect);
         }
 
-        if (pendingCast is { } pending && now - pending.RequestedAt >= ConfirmationTimeoutMilliseconds)
+        if (pendingCast is { } pending && now >= pending.ConfirmBy)
         {
             pendingCast = null;
             castStatus = $"{CastOrigin(pending.IsTest)}未收到{SkillName(pending.ActionId)}的生效確認";
@@ -164,8 +172,8 @@ internal sealed partial class CombatRecovery : IDisposable
         else if (monitoringEnabled && canPullBoss && !inCombat && restriction == null &&
             player != null && manager != null && pendingCast == null && bossPull.CanAttempt(now))
         {
-            var target = FindPullTarget(player, manager);
-            bossPull.Attempted(now, target != null && TryCast(now, false, player, manager, null, target));
+            bossPull.Attempted(now);
+            TryCast(now, false, player, manager, null, isBossPull: true);
         }
     }
 
@@ -175,8 +183,8 @@ internal sealed partial class CombatRecovery : IDisposable
             return "等待角色就緒";
         if (clientState.IsPvP)
             return "僅在 PvE 使用";
-        if (player.ClassJob.RowId != MachinistJobId)
-            return "請切換至機工士";
+        if (GetActionChoices(player.ClassJob.RowId).IsEmpty)
+            return "僅支援機工士、召喚師與黑魔法師";
         if (player.IsDead)
             return "角色已倒下";
         return null;
@@ -185,9 +193,14 @@ internal sealed partial class CombatRecovery : IDisposable
     private unsafe void ProcessEffect(ActionManager* manager, ObservedAction effect)
     {
         if (pendingCast is { } pending && effect.ActionId == pending.ActionId &&
-            effect.SourceSequence == pending.Sequence && effect.ReceivedAt >= pending.RequestedAt)
+            effect.ReceivedAt >= pending.RequestedAt &&
+            (pending.Sequence is { } sequence ? effect.SourceSequence == sequence :
+                effect.SourceSequence != 0 && effect.SourceSequence != pending.PreviousSequence &&
+                effect.TargetId == pending.TargetId))
         {
             pendingCast = null;
+            if (pending.IsBossPull)
+                bossPull.Confirmed();
             castsConfirmed++;
             history.Add(new CastEntry(DateTimeOffset.Now, effect.ActionId, pending.IsTest));
             if (history.Count > HistoryLimit)
@@ -208,12 +221,54 @@ internal sealed partial class CombatRecovery : IDisposable
         }
     }
 
-    private unsafe IBattleNpc? FindPullTarget(IPlayerCharacter player, ActionManager* manager)
+    private static ReadOnlySpan<uint> GetActionChoices(uint job) => job switch
     {
-        uint actionId = manager->GetAdjustedActionId(SplitShotId);
-        if (actionId is not (SplitShotId or HeatedSplitShotId)) return null;
+        MachinistJobId => [SplitShotId],
+        SummonerJobId => [(uint)SmnAction.Gemshine, (uint)SmnAction.Ruin1],
+        BlackMageJobId => [(uint)BlmAction.Scathe, (uint)BlmAction.Blizzard1, (uint)BlmAction.Fire1,
+            (uint)BlmAction.Blizzard3, (uint)BlmAction.Fire3, (uint)BlmAction.Xenoglossy],
+        _ => []
+    };
 
-        IBattleNpc? closest = null;
+    // Single-target GCD attacks without movement, including level-sync and phase replacements.
+    private static bool IsRecoveryAction(uint job, uint action) => job switch
+    {
+        MachinistJobId => action is SplitShotId or HeatedSplitShotId,
+        SummonerJobId => (SmnAction)action is SmnAction.Ruin1 or SmnAction.Ruin2 or SmnAction.Ruin3
+            or SmnAction.AstralImpulse or SmnAction.FountainOfFire or SmnAction.UmbralImpulse
+            or SmnAction.RubyRuin1 or SmnAction.RubyRuin2 or SmnAction.RubyRuin3 or SmnAction.RubyRite
+            or SmnAction.TopazRuin1 or SmnAction.TopazRuin2 or SmnAction.TopazRuin3 or SmnAction.TopazRite
+            or SmnAction.EmeraldRuin1 or SmnAction.EmeraldRuin2 or SmnAction.EmeraldRuin3 or SmnAction.EmeraldRite,
+        BlackMageJobId => (BlmAction)action is BlmAction.Scathe or BlmAction.Blizzard1 or BlmAction.Fire1
+            or BlmAction.Blizzard3 or BlmAction.Fire3 or BlmAction.Xenoglossy or BlmAction.Paradox,
+        _ => false
+    };
+
+    private static unsafe RecoveryAction? FindAvailableAction(IPlayerCharacter player, ActionManager* manager, IGameObject target)
+    {
+        uint job = player.ClassJob.RowId;
+        var nativeTarget = (GameObject*)target.Address;
+        RecoveryAction? best = null;
+        foreach (uint choice in GetActionChoices(job))
+        {
+            uint actionId = manager->GetAdjustedActionId(choice);
+            if (!IsRecoveryAction(job, actionId) ||
+                !ActionManager.CanUseActionOnTarget(actionId, nativeTarget) ||
+                ActionManager.GetActionInRangeOrLoS(actionId, (GameObject*)player.Address, nativeTarget) != 0 ||
+                manager->GetActionStatus(GameActionType.Action, actionId, target.GameObjectId) != 0)
+                continue;
+
+            int castTime = ActionManager.GetAdjustedCastTime(GameActionType.Action, actionId, true);
+            var action = new RecoveryAction(target, actionId, castTime);
+            if (castTime == 0) return action;
+            if (best == null || castTime < best.Value.CastTime) best = action;
+        }
+        return best;
+    }
+
+    private unsafe RecoveryAction? FindPullAction(IPlayerCharacter player, ActionManager* manager)
+    {
+        RecoveryAction? closest = null;
         float distanceSquared = float.PositiveInfinity;
         var playerPosition = player.Position;
         foreach (var obj in objects)
@@ -222,82 +277,76 @@ internal sealed partial class CombatRecovery : IDisposable
                 (BattleNpcSubKind)npc.SubKind != BattleNpcSubKind.Combatant)
                 continue;
             float distance = Vector3.DistanceSquared(playerPosition, npc.Position);
-            if (distance >= distanceSquared ||
-                !ActionManager.CanUseActionOnTarget(actionId, (GameObject*)npc.Address) ||
-                ActionManager.GetActionInRangeOrLoS(actionId, (GameObject*)player.Address, (GameObject*)npc.Address) != 0)
+            if (distance >= distanceSquared || FindAvailableAction(player, manager, npc) is not { } action)
                 continue;
-            closest = npc;
+            closest = action;
             distanceSquared = distance;
         }
         return closest;
     }
 
-    private unsafe bool TryCast(
+    private unsafe void TryCast(
         long now, bool isTest, IPlayerCharacter? player, ActionManager* manager, string? restriction,
-        IGameObject? pullTarget = null)
+        bool isBossPull = false)
     {
         var origin = CastOrigin(isTest);
         if (restriction != null || player == null || manager == null)
         {
             castStatus = $"{origin}{restriction ?? "技能系統尚未就緒"}";
-            return false;
-        }
-
-        if ((pullTarget ?? targets.Target) is not { IsTargetable: true, IsDead: false } target)
-        {
-            castStatus = $"{origin}請選擇可攻擊的存活目標";
-            return false;
-        }
-
-        var actionId = manager->GetAdjustedActionId(SplitShotId);
-        if (actionId is not (SplitShotId or HeatedSplitShotId))
-        {
-            castStatus = $"{origin}當前狀態下無法使用分裂彈";
-            return false;
-        }
-
-        var targetObject = (GameObject*)target.Address;
-        if (!ActionManager.CanUseActionOnTarget(actionId, targetObject))
-        {
-            castStatus = $"{origin}當前目標無法使用{SkillName(actionId)}";
-            return false;
+            return;
         }
 
         if (manager->ActionQueued || manager->AnimationLock > 0 || player.IsCasting)
         {
             castStatus = $"{origin}當前正在執行其他技能";
-            return false;
+            return;
         }
 
-        var status = manager->GetActionStatus(GameActionType.Action, actionId, target.GameObjectId);
-        if (status != 0)
+        var target = targets.Target;
+        if (!isBossPull && target is not { IsTargetable: true, IsDead: false, Address: not 0 })
         {
-            castStatus = $"{origin}技能當前不可用（{status}）";
-            return false;
+            castStatus = $"{origin}請選擇可攻擊的存活目標";
+            return;
+        }
+        var available = isBossPull ? FindPullAction(player, manager) : FindAvailableAction(player, manager, target!);
+        if (available is not { } action)
+        {
+            castStatus = $"{origin}目前沒有可對目標施放的攻擊技能";
+            return;
         }
 
         // This entry point executes immediately. The regular action queue remains available to the player.
-        var position = target.Position;
-        if (pullTarget != null)
-            targets.Target = pullTarget;
+        var position = action.Target.Position;
         var before = manager->LastUsedActionSequence;
-        if (!manager->UseActionLocation(GameActionType.Action, actionId, target.GameObjectId, &position) ||
-            manager->LastUsedActionSequence == before)
+        bool dispatched = manager->UseActionLocation(GameActionType.Action, action.Id, action.Target.GameObjectId, &position);
+        ushort after = manager->LastUsedActionSequence;
+        bool castStarted = action.CastTime > 0 && manager->CastActionId == action.Id &&
+            manager->CastTimeTotal > manager->CastTimeElapsed;
+        if ((!dispatched || after == before) && !castStarted)
         {
-            castStatus = $"{origin}{SkillName(actionId)}未發出";
-            return false;
+            castStatus = $"{origin}{SkillName(action.Id)}未發出";
+            return;
         }
 
-        pendingCast = new PendingCast(actionId, manager->LastUsedActionSequence, now, isTest);
-        castStatus = $"{origin}已發出{SkillName(actionId)}，等待生效確認";
-        return true;
+        if (isBossPull)
+            targets.Target = action.Target;
+        pendingCast = new PendingCast(action.Id, after != before ? after : null, before, action.Target.GameObjectId,
+            now, now + action.CastTime + ConfirmationTimeoutMilliseconds, isTest, isBossPull);
+        castStatus = $"{origin}已發出{SkillName(action.Id)}，等待生效確認";
     }
 
-    private static string SkillName(uint actionId) => actionId == HeatedSplitShotId ? "熱分裂彈" : "分裂彈";
+    private string SkillName(uint actionId) => actionId switch
+    {
+        SplitShotId => "分裂彈",
+        HeatedSplitShotId => "熱分裂彈",
+        _ => gameData.GetExcelSheet<ActionRow>().GetRowOrDefault(actionId)?.Name.ExtractText() ?? $"技能 #{actionId}"
+    };
     private static string CastOrigin(bool isTest) => isTest ? "測試 · " : "自動 · ";
 
     private readonly record struct ObservedAction(
-        uint PlayerId, uint ActionId, ushort SourceSequence, uint GlobalSequence, long ReceivedAt);
-    private readonly record struct PendingCast(uint ActionId, ushort Sequence, long RequestedAt, bool IsTest);
+        uint PlayerId, uint ActionId, ushort SourceSequence, uint GlobalSequence, ulong TargetId, long ReceivedAt);
+    private readonly record struct RecoveryAction(IGameObject Target, uint Id, int CastTime);
+    private readonly record struct PendingCast(uint ActionId, ushort? Sequence, ushort PreviousSequence,
+        ulong TargetId, long RequestedAt, long ConfirmBy, bool IsTest, bool IsBossPull);
     private readonly record struct CastEntry(DateTimeOffset Time, uint ActionId, bool IsTest);
 }

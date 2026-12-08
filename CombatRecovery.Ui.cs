@@ -7,8 +7,8 @@ internal sealed partial class CombatRecovery
 {
     public void Draw()
     {
-        ImGui.TextWrapped("此功能會在戰鬥中監測角色是否施放 GCD 技能。若有一段時間未施放，會自動施放一次 GCD 技能，嘗試恢復自動循環（僅限機工士）。");
-        ImGui.TextWrapped("FSD 在首領樓層（含神聖路 99 層）等待 30 秒仍未開戰時，機工士會對最近可攻擊的敵人使用一次分裂彈或熱分裂彈。");
+        ImGui.TextWrapped("支援機工士、召喚師與黑魔法師。戰鬥中 10 秒未施放共用冷卻技能（GCD）時，會對目前目標嘗試施放一次可用的攻擊技能，以恢復自動循環。");
+        ImGui.TextWrapped("FSD 在首領樓層（含朝聖交錯路 99 層）等待 30 秒仍未開戰時，會對最近可攻擊的敵人嘗試施放技能。只使用無位移的單體技能，並優先選擇瞬發技能。");
         ImGui.Spacing();
         if (ImGui.Button(monitoringEnabled ? "停止監測" : "啟動監測"))
             monitoringEnabled = !monitoringEnabled;

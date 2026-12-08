@@ -268,6 +268,9 @@ namespace DeepDungeon.Fsd.Dalamud.Runtime
 			{
 				MarkPlayerDeathFatalIfObserved();
 				StopInDutyMovementAfterDutyExit();
+				_context.StayAfterTerminalReward = ActiveFarming is { } farming &&
+					FarmingSessionPolicy.ShouldStayAfterTerminalReward(farming.Session.Plan, _multiLoopDriver.TargetLoops,
+						_multiLoopDriver.InfiniteLoop, farming.Session.PersistPause != null);
 				_attachedScenario.Update(framework);
 
 				_lastStatus = _context.StatusLine ?? string.Empty;

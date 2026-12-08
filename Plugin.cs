@@ -118,7 +118,7 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
                 movementSpeedProvider: _potdSpeed.GetNavigationMovementSpeed);
             _application = application;
 
-            combatRecovery = new CombatRecovery(clientState, conditions, objectTable, targets, interop);
+            combatRecovery = new CombatRecovery(clientState, conditions, objectTable, targets, gameData, interop);
             _combatRecovery = combatRecovery;
             reconnect = new ReconnectController(_application, clientState, playerState, objectTable,
                 conditions, gameGui, gameData, pluginLog);

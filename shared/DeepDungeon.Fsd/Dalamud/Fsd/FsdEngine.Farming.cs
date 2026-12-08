@@ -197,6 +197,8 @@ internal partial class FsdEngine
         ImGui.Spacing();
         ImGui.BeginDisabled(continuing);
         DrawCycleOptions(preferences);
+        if (FarmingPlan.IsProgressionMode(mode))
+            ImGui.TextWrapped("單輪攻略領取最終層獎勵後會留在副本內。多輪或無限循環會在領獎後退本。");
         ImGui.EndDisabled();
         ImGui.EndDisabled();
         if (running)
@@ -273,6 +275,11 @@ internal partial class FsdEngine
     private void OnFarmingStartClicked()
     {
         var request = CreateSelectedFarmingRequest(new FsdStartRequest());
+        ConfirmPilgrimsJob(request.DungeonId, () => ConfirmFarmingSave(request), FarmingJobPopup, ref _pendingFarmingJob);
+    }
+
+    private void ConfirmFarmingSave(FsdFarmingRequest request)
+    {
         ulong character = Service.PlayerState.ContentId;
         if (character == 0 || !HasResumableSave(character, request.DungeonId))
         {
