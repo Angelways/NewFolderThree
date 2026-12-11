@@ -12,8 +12,6 @@ using FFXIVClientStructs.FFXIV.Client.Game.Object;
 using BattleNpcSubKind = Dalamud.Game.ClientState.Objects.Enums.BattleNpcSubKind;
 using GameActionType = FFXIVClientStructs.FFXIV.Client.Game.ActionType;
 using ActionRow = Lumina.Excel.Sheets.Action;
-using SmnAction = BossMod.SMN.AID;
-using BlmAction = BossMod.BLM.AID;
 
 namespace NewFolderThree;
 
@@ -219,6 +217,40 @@ internal sealed partial class CombatRecovery : IDisposable
             lastGcdSequence = effect.GlobalSequence;
             timer.GcdConfirmed(effect.ReceivedAt);
         }
+    }
+
+    private enum SmnAction : uint
+    {
+        Ruin1 = 163,
+        Ruin2 = 172,
+        Ruin3 = 3579,
+        FountainOfFire = 16514,
+        RubyRuin1 = 25808,
+        TopazRuin1 = 25809,
+        EmeraldRuin1 = 25810,
+        RubyRuin2 = 25811,
+        TopazRuin2 = 25812,
+        EmeraldRuin2 = 25813,
+        RubyRuin3 = 25817,
+        TopazRuin3 = 25818,
+        EmeraldRuin3 = 25819,
+        AstralImpulse = 25820,
+        RubyRite = 25823,
+        TopazRite = 25824,
+        EmeraldRite = 25825,
+        Gemshine = 25883,
+        UmbralImpulse = 36994,
+    }
+
+    private enum BlmAction : uint
+    {
+        Fire1 = 141,
+        Blizzard1 = 142,
+        Fire3 = 152,
+        Blizzard3 = 154,
+        Scathe = 156,
+        Xenoglossy = 16507,
+        Paradox = 25797,
     }
 
     private static ReadOnlySpan<uint> GetActionChoices(uint job) => job switch

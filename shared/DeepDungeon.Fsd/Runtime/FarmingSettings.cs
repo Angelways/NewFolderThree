@@ -69,6 +69,7 @@ public sealed class FarmingSettings
 
 public sealed class FarmingPreferences
 {
+    public bool ContinueOnFailure { get; set; }
     public bool? BandedEnabled { get; set; }
     public bool OpenGold { get; set; }
     public bool OpenSilver { get; set; }

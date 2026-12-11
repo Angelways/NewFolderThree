@@ -196,7 +196,7 @@ internal partial class FsdEngine
         ImGui.EndDisabled();
         ImGui.Spacing();
         ImGui.BeginDisabled(continuing);
-        DrawCycleOptions(preferences);
+        DrawCycleOptions(preferences, mode);
         if (FarmingPlan.IsProgressionMode(mode))
             ImGui.TextWrapped("單輪攻略領取最終層獎勵後會留在副本內。多輪或無限循環會在領獎後退本。");
         ImGui.EndDisabled();
@@ -206,7 +206,8 @@ internal partial class FsdEngine
             if (ProgressionPauseLocked && _ddHost is { } active && !string.IsNullOrEmpty(active.CurrentStatus))
                 ImGui.TextWrapped(active.CurrentStatus);
             ImGui.TextDisabled($"完成循環：{_ddHost!.CompletedLoops}/{(_ddHost.Infinite ? "∞" : _ddHost.TargetLoops)}");
-            if (FarmingPlan.IsProgressionMode(mode))
+            if ((_ddHost.ActiveFarming?.Session.Plan is { } retryPlan && FarmingSessionPolicy.RetriesAfterFailure(retryPlan)) ||
+                _ddHost.FarmingFailures > 0)
                 ImGui.TextDisabled($"失敗重試：{_ddHost.FarmingFailures}");
             if (mode == FarmingMode.HoardDiscovery)
                 ImGui.TextDisabled($"寶藏發現：{_ddHost.HoardDiscoveries}");
@@ -224,7 +225,7 @@ internal partial class FsdEngine
         }
     }
 
-    private void DrawCycleOptions(FarmingPreferences preferences)
+    private void DrawCycleOptions(FarmingPreferences preferences, FarmingMode mode)
     {
         ImGui.Text("結束 FSD...");
         bool infinite = _ddHost?.FsdActive == true ? _ddHost.Infinite : preferences.Infinite;
@@ -235,6 +236,21 @@ internal partial class FsdEngine
         ImGui.SetNextItemWidth(90);
         changed |= ImGui.InputInt("循環次數##fsf_loops", ref cycles);
         ImGui.EndDisabled();
+        if (mode != FarmingMode.NormalSummit)
+        {
+            ImGui.SameLine();
+            bool retry = _ddHost?.ActiveFarming?.Session.Plan.ContinueOnFailure ?? preferences.ContinueOnFailure;
+            if (ImGui.Checkbox("失敗後繼續##fsf_retry_fail", ref retry))
+            {
+                preferences.ContinueOnFailure = retry;
+                if (_ddHost?.ActiveFarming is { } active)
+                {
+                    active.Session.SetContinueOnFailure(retry);
+                    if (_ddHost.Context is { } ctx) ctx.FarmingPlan = active.Session.Plan;
+                }
+                _configuration.Save();
+            }
+        }
         if (changed)
         {
             cycles = Math.Max(1, cycles);
@@ -247,6 +263,18 @@ internal partial class FsdEngine
 
     public FsdControlResult StartSelectedFarming(FsdStartRequest request)
     {
+        if (Service.ClientState.TerritoryType == MasterPlayer.MechanicRuntime.EncounterCatalog.StandalonePt99Territory)
+        {
+            if (request.StopAfterFloor.HasValue || request.DiagnosticStartFloor.HasValue || request.ResumeSlot.HasValue ||
+                request.Scenario == FsdStartScenario.ControlledSurvey)
+                return new(false, "單 99 王戰沒有十層組起點或存檔槽位。");
+            if (_dutyState is not { IsInDuty: true, IsTransitioning: false, DungeonId: 4, Floor: 99, PassageOpen: false } ||
+                Service.LocalPlayer is not { IsDead: false })
+                return new(false, "等待已載入且尚未結束的單 99 王戰。");
+            if (!TryStartOutsideDutyFsd(() => new StandalonePt99Scenario(), 1, false, null, out var standaloneError))
+                return new(false, standaloneError);
+            return new(true, Scenario: StandalonePt99Scenario.Title);
+        }
         if (request.Scenario == FsdStartScenario.ControlledSurvey)
             return new FsdControlResult(false, "妖宮受控採集已移除。");
         bool started = TryStartFarming(CreateSelectedFarmingRequest(request), out string error);
@@ -269,11 +297,19 @@ internal partial class FsdEngine
         return new FsdFarmingRequest(effectiveMode, prepared ? SaveUse.Prepared : SaveUse.Create,
             startFloor, p.Cycles, p.Infinite,
             new FarmingTargets(p.BandedEnabled == true, p.OpenGold, p.OpenSilver, p.OpenBronze),
-            request, DungeonId: dungeonId);
+            request, DungeonId: dungeonId) { ContinueOnFailure = p.ContinueOnFailure };
     }
 
     private void OnFarmingStartClicked()
     {
+        if (Service.ClientState.TerritoryType == MasterPlayer.MechanicRuntime.EncounterCatalog.StandalonePt99Territory)
+        {
+            var result = StartSelectedFarming(new FsdStartRequest());
+            _farmingError = result.Ok ? null : result.Error;
+            if (!result.Ok)
+                Service.Log.Warning($"[Necromancer] FSD start rejected: {result.Error}");
+            return;
+        }
         var request = CreateSelectedFarmingRequest(new FsdStartRequest());
         ConfirmPilgrimsJob(request.DungeonId, () => ConfirmFarmingSave(request), FarmingJobPopup, ref _pendingFarmingJob);
     }
@@ -510,7 +546,7 @@ internal partial class FsdEngine
             return false;
         }
         plan = plan! with { StopAfterFloor = stopAfterFloor, StartFloor = diagnosticStartFloor ?? plan.StartFloor,
-            HoldOnFailure = holdOnFailure,
+            ContinueOnFailure = request.ContinueOnFailure, HoldOnFailure = holdOnFailure,
             HoldAfterClear = holdAfterClear,
             RestartSummitAfterFailure = _configuration.Farming.RestartSummitAfterFailure };
         if (_dutyState is { IsInDuty: true } duty &&
@@ -538,7 +574,7 @@ internal partial class FsdEngine
             _configuration.NecromancerFsdScenarioIndex = _fsfScenarioIndex;
             var p = _configuration.Farming.GetPreferences(_configuration, mode);
             p.BandedEnabled = hoard; p.OpenGold = gold; p.OpenSilver = silver; p.OpenBronze = bronze;
-            p.Cycles = cycles; p.Infinite = infinite;
+            p.ContinueOnFailure = plan.ContinueOnFailure; p.Cycles = cycles; p.Infinite = infinite;
             _configuration.Save();
         }
         return started;

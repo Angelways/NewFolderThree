@@ -5,6 +5,8 @@ namespace DeepDungeon.Fsd.Core;
 public static class Pt99Platform
 {
     public const ushort TerritoryId = 1290;
+    public const ushort StandaloneTerritoryId = 1333;
+    public const uint EminentGriefOid = 0x48EA;
     public const float CenterX = -600f;
     public const float CenterZ = -300f;
     public const float HalfWidth = 20f;
@@ -12,6 +14,9 @@ public static class Pt99Platform
     public const float PlanningInset = 1f;
     private const float EdgeClearance = .15f;
     private const float MinimumStopLead = .1f;
+
+    public static bool IsPt99Territory(ushort territoryId) =>
+        territoryId is TerritoryId or StandaloneTerritoryId;
 
     public static bool Contains(Vector2 point, float inset = 0) =>
         MathF.Abs(point.X - CenterX) <= HalfWidth - inset &&

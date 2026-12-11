@@ -17,7 +17,7 @@ public sealed partial class FsdApplication
             if (args.Length > 0)
             {
                 if (string.IsNullOrWhiteSpace(args[0]))
-                    throw new ArgumentException("FSD operation is empty. Use /cc fsd help.");
+                    throw new ArgumentException("FSD operation is empty. Use /newfolderthree fsd help.");
                 operation = args[0].ToLowerInvariant();
             }
             ThrowIfDisposed();
@@ -31,19 +31,19 @@ public sealed partial class FsdApplication
                         ok = true,
                         commands = new[]
                         {
-                            "/cc fsd help",
-                            "/cc fsd status",
-                            "/cc fsd los [y=<absolute world Y> | yOffset=<offset from normal ray origin>] (current target)",
-                            "/cc fsd los hover=true|false (live sight and player cast-start log)",
-                            "/cc fsd start",
-                            "/cc fsd terrain-capture output=<directory> | enabled=false",
-                            "/cc fsd terrain-export",
-                            "/cc fsd stop",
-                            "/cc fsd preflight [startFloor=21|31] (default: 21)",
-                            "/cc fsd close-entry",
-                            "/cc fsd leave confirm=leave-deep-dungeon",
-                            "/cc fsd delete-save slotNumber=1|2 confirm=delete-pt-save-slot",
-                            "/cc fsd start-pt startFloor=21|31 confirm=start-pt-fsd [targetLoops=1..] [infinite=true|false] [leaveMode=default|finish|hoard|immediate|boss|minutes]",
+                            "/newfolderthree fsd help",
+                            "/newfolderthree fsd status",
+                            "/newfolderthree fsd los [y=<absolute world Y> | yOffset=<offset from normal ray origin>] (current target)",
+                            "/newfolderthree fsd los hover=true|false (live sight and player cast-start log)",
+                            "/newfolderthree fsd start",
+                            "/newfolderthree fsd terrain-capture output=<directory> | enabled=false",
+                            "/newfolderthree fsd terrain-export",
+                            "/newfolderthree fsd stop",
+                            "/newfolderthree fsd preflight [startFloor=21|31] (default: 21)",
+                            "/newfolderthree fsd close-entry",
+                            "/newfolderthree fsd leave confirm=leave-deep-dungeon",
+                            "/newfolderthree fsd delete-save slotNumber=1|2 confirm=delete-pt-save-slot",
+                            "/newfolderthree fsd start-pt startFloor=21|31 confirm=start-pt-fsd [targetLoops=1..] [infinite=true|false] [leaveMode=default|finish|hoard|immediate|boss|minutes]",
                         }
                     };
                     break;
@@ -160,7 +160,7 @@ public sealed partial class FsdApplication
                     break;
                 }
                 default:
-                    throw new ArgumentException($"Unknown FSD operation '{operation}'. Use /cc fsd help.");
+                    throw new ArgumentException($"Unknown FSD operation '{operation}'. Use /newfolderthree fsd help.");
             }
 
             LogCommandResult(operation, result);

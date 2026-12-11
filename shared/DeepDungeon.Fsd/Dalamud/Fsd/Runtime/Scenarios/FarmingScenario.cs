@@ -29,6 +29,7 @@ internal sealed class FarmingScenario(FarmingSession session,
     private bool _creatingSave, _entered, _restDone, _complete, _recoverFailure, _aborted;
     private bool _retryMovementReady;
     private int _entryFloor;
+    private FarmingSessionDecision? _exitDecision;
     internal bool CanRequestPause => _entered && !_complete && session.SourceSlot.HasValue &&
         session.Plan is { IsProgression: true, HoldAfterClear: false, StopAfterFloor: null } &&
         _context is { Duty.IsInDuty: true, DutyFailureObserved: false, AttemptAborted: false };
@@ -46,7 +47,7 @@ internal sealed class FarmingScenario(FarmingSession session,
 
     public string Name => $"{DungeonShortLabel(session.Plan.DungeonId)} {session.Plan.DisplayName} ({(session.Plan.SaveUse == SaveUse.Prepared ? session.Source.Description : $"{session.NextFloor} 層")})";
     public bool IsComplete => _complete;
-    public bool ShouldLoop => !_aborted;
+    public bool ShouldLoop => _recoverFailure || !_aborted;
     public bool CountsAsCycle { get; private set; }
     public bool RecoversDutyFailure => _recoverFailure;
     public bool RequiresDutyCompletionEvent => !session.Plan.ReusesSave && !_recoverFailure && !_aborted;
@@ -202,11 +203,7 @@ internal sealed class FarmingScenario(FarmingSession session,
             if (ctx.DutyFailureObserved)
             {
                 if (ctx.TryHoldFailedAttempt("攻略失敗")) return;
-                if (session.Plan.IsProgression)
-                {
-                    _recoverFailure = true;
-                    RequestLeave();
-                }
+                RequestLeave();
                 return;
             }
             if (session.Plan.ReusesSave && (ctx.Duty.IsBossFloor || ctx.Duty.Floor >= 30 || ctx.HarvestComplete))
@@ -259,7 +256,7 @@ internal sealed class FarmingScenario(FarmingSession session,
             Service.Log.Info($"[Farming] Progression stop boundary reached: cleared={_entryFloor + 9}, next={_entryFloor + 10}, ownedSlot={session.OwnedSlot}");
             return;
         }
-        var decision = FarmingSessionPolicy.Decide(session.Plan, result);
+        var decision = _exitDecision ??= FarmingSessionPolicy.Decide(session.Plan, result);
         if (session.PersistPause is { } persistPause)
         {
             if (!result.DutyCompleted || result.DutyFailed || result.Aborted || decision.Error.Length > 0)
@@ -273,12 +270,19 @@ internal sealed class FarmingScenario(FarmingSession session,
                 return;
             }
         }
-        if (session.Plan.ReusesSave)
+        if (session.Plan.ReusesSave && (!result.DutyFailed || decision.RecoverFailure))
         {
             _verification ??= new(_dungeon, session.Source.ExpectedFloor ?? 0, prepared: session.Source, verifyOnly: true);
             if (!_verification.IsPrepared) _verification.Prepare(ctx);
-            if (_verification.Update().Outcome == EntryOutcome.Pending) return;
-            if (ctx.StatusIsError) { _complete = true; return; }
+            var verification = _verification.Update();
+            if (verification.Outcome == EntryOutcome.Pending) return;
+            if (verification.Outcome != EntryOutcome.SourceVerified)
+            {
+                ctx.StatusLine = verification.Reason;
+                ctx.StatusIsError = true;
+                _complete = true;
+                return;
+            }
         }
         if (decision.DeleteOwnedSave)
         {
@@ -315,7 +319,8 @@ internal sealed class FarmingScenario(FarmingSession session,
             ctx.StatusIsError = true;
         }
         else
-            ctx.StatusLine = decision.RecoverFailure ? $"攻略失敗 {session.Failures} 次；從第 {session.NextFloor} 層重開。"
+            ctx.StatusLine = decision.RecoverFailure && session.Plan.ReusesSave ? $"攻略失敗 {session.Failures} 次；已驗證原準備存檔，準備重入。"
+                : decision.RecoverFailure ? $"攻略失敗 {session.Failures} 次；從第 {session.NextFloor} 層重開。"
                 : decision.CountCycle ? "本輪完成；存檔收尾已驗證。"
                 : $"本組通關；將接續 {session.NextFloor} 層。";
         Service.Log.Info($"[Farming] mode={session.Plan.Mode}, entry={_entryFloor}, clear={ctx.DutyCompletionObserved}, failure={ctx.DutyFailureObserved}, harvest={ctx.HarvestComplete}, discoveries={ctx.HoardDiscoveries}, aborted={_aborted}, reason={ctx.AttemptAbortReason}, cycle={CountsAsCycle}, next={session.NextFloor}, deleteOwned={decision.DeleteOwnedSave}, source={session.Source.Description}");

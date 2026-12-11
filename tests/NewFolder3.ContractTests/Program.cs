@@ -4,7 +4,8 @@ using DeepDungeon.Fsd.Core;
 using DeepDungeon.Fsd.Dalamud;
 using DeepDungeon.Fsd.Dalamud.GameState;
 using DeepDungeon.Fsd.Runtime;
-using Pt99Boss = BossMod.Endwalker.DeepDungeon.PilgrimsTraverse.DD99EminentGrief.DD99EminentGrief;
+using DeepDungeon.MechanicGeometry;
+using MasterPlayer.MechanicRuntime;
 
 namespace NewFolderThree;
 
@@ -56,13 +57,13 @@ internal static class Program
     {
         Vector2 approach = new(-619.25323f, -286.24844f);
         Vector2 oldWaypoint = new(-620.5f, -285f);
-        var arena = Pt99Boss.BuildArena();
-        var center = Pt99Boss.ArenaCenter;
-        Assert(!arena.Contains(new BossMod.WPos(oldWaypoint.X, oldWaypoint.Y) - center),
+        var arena = Pt99Encounter.BuildArena();
+        var center = Pt99Encounter.ArenaCenter;
+        Assert(!arena.Contains(new WPos(oldWaypoint.X, oldWaypoint.Y) - center),
             "The live encounter must exclude the ARR waypoint from its planning rectangle.");
-        var pillar = new BossMod.WPos(-600, -307);
-        var withPillar = Pt99Boss.BuildArena([new BossMod.Polygon(pillar, 2.57f, 64)]);
-        Assert(!withPillar.Contains(new BossMod.WPos(oldWaypoint.X, oldWaypoint.Y) - center)
+        var pillar = new WPos(-600, -307);
+        var withPillar = Pt99Encounter.BuildArena([new Polygon(pillar, 2.57f, 64)]);
+        Assert(!withPillar.Contains(new WPos(oldWaypoint.X, oldWaypoint.Y) - center)
             && !withPillar.Contains(pillar - center) && arena.Contains(pillar - center),
             "The inset must remain active while the encounter adds and removes pillar obstacles.");
         Assert(!Pt99Platform.AllowsWalk(approach, oldWaypoint, 9),
@@ -187,6 +188,17 @@ internal static class Program
             Assert(completedAttached.CountCycle && !completedAttached.DeleteOwnedSave,
                 "Completed current-duty continuation must preserve its source save.");
         }
+
+        Assert(FarmingPlan.TryCreate(FarmingMode.DeepProgression, SaveUse.Create, 1,
+            1, false, false, true, true, false, out var deepPlan, out _, 4),
+            "DeepProgression plan creation must succeed.");
+        var deepNoRetry = FarmingSessionPolicy.Decide(deepPlan!, new(1, false, true, false, false));
+        Assert(deepNoRetry is { CountCycle: false, DeleteOwnedSave: false, RecoverFailure: false } && deepNoRetry.Error.Length > 0,
+            "DeepProgression must stop and preserve save when ContinueOnFailure is disabled.");
+        var deepRetry = FarmingSessionPolicy.Decide(deepPlan! with { ContinueOnFailure = true },
+            new(1, false, true, false, false));
+        Assert(deepRetry is { CountCycle: false, DeleteOwnedSave: true, RecoverFailure: true, NextFloor: 1 },
+            "DeepProgression must retry from floor 1 when ContinueOnFailure is enabled.");
     }
 
     private static void TestSummitRetryTiming()

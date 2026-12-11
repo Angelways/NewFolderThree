@@ -16,6 +16,7 @@ public sealed record FarmingPlan(
         FarmingMode.NormalSummit => "普通登頂",
         _ => "死靈術士（成就）"
     };
+    public bool ContinueOnFailure { get; init; }
     public uint DungeonId { get; init; } = 4;
     public int MaxFloor => DungeonId == 1 ? 200 : 100;
     public int TerminalEntryFloor => MaxFloor - 9;

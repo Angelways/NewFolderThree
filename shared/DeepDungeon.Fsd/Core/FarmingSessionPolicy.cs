@@ -15,6 +15,12 @@ public static class FarmingSessionPolicy
         plan.IsProgression && plan.StopAfterFloor is { } limit &&
         result.DutyCompleted && !result.DutyFailed && !result.Aborted && result.EntryFloor + 9 >= limit;
 
+    // Normal summit keeps its dedicated restart toggle; other modes use the upstream retry toggle.
+    public static bool RetriesAfterFailure(FarmingPlan plan) =>
+        !plan.ContinuesExistingProgress && (plan.Mode == FarmingMode.NormalSummit
+            ? plan.RestartSummitAfterFailure
+            : plan.ContinueOnFailure);
+
     public static FarmingSessionDecision Decide(FarmingPlan plan, in FarmingAttemptResult result)
     {
         bool ownsSave = plan.SaveUse == SaveUse.Create && !plan.ContinuesExistingProgress;
@@ -22,18 +28,18 @@ public static class FarmingSessionPolicy
             return new(false, result.EntryFloor, false, false, "診斷已停止；保留副本與存檔，等待人工處理。");
         if (result.Aborted && plan.ContinuesExistingProgress)
             return new(false, result.EntryFloor, false, false, "接續攻略已中止；保留原存檔，未自動刪除或重開。");
-        if (result.Aborted)
-            return new(false, plan.StartFloor, ownsSave, false, "本次入本已中止，未計完成次數。");
         if (result.DutyFailed)
         {
             if (plan.ContinuesExistingProgress)
                 return new(false, result.EntryFloor, false, false, "接續攻略失敗；已停止並保留原存檔。");
-            if (plan.Mode == FarmingMode.NormalSummit && !plan.RestartSummitAfterFailure)
-                return new(false, result.EntryFloor, false, false, "攻略失敗；已停用失敗後重新開始。");
-            return plan.IsProgression
-                ? new(false, plan.StartFloor, true, true, string.Empty)
-                : new(false, plan.StartFloor, ownsSave, false, "本次攻略失敗，未計完成次數。");
+            if (RetriesAfterFailure(plan))
+                return new(false, ownsSave ? plan.StartFloor : 0, ownsSave, true, string.Empty);
+            return plan.Mode == FarmingMode.NormalSummit
+                ? new(false, result.EntryFloor, false, false, "攻略失敗；已停用失敗後重新開始。")
+                : new(false, result.EntryFloor, false, false, "本次攻略失敗，未計完成次數。");
         }
+        if (result.Aborted)
+            return new(false, plan.StartFloor, ownsSave, false, "本次入本已中止，未計完成次數。");
         if (plan.ReusesSave)
             return new(result.HarvestCompleted, 0, false, false,
                 result.HarvestCompleted ? string.Empty : "採集未正常收尾，未計完成次數。");
