@@ -359,18 +359,16 @@ internal static class Program
 
         for (int floor = 1; floor <= PotdMovementSpeedPolicy.EurekaOrthosMaximumFloor; floor++)
         {
-            bool expected = floor % 10 != 0 && floor != 99;
             Assert(PotdMovementSpeedPolicy.IsEligibleFloor(
-                    PotdMovementSpeedPolicy.EurekaOrthosDungeonId, floor) == expected,
-                $"Unexpected Eureka Orthos speed eligibility for floor {floor}.");
+                    PotdMovementSpeedPolicy.EurekaOrthosDungeonId, floor),
+                $"Eureka Orthos speed must be eligible on all floors including floor {floor}.");
         }
 
         for (int floor = 1; floor <= PotdMovementSpeedPolicy.PilgrimsTraverseMaximumFloor; floor++)
         {
-            bool expected = floor % 10 != 0 && floor != 99;
             Assert(PotdMovementSpeedPolicy.IsEligibleFloor(
-                    PotdMovementSpeedPolicy.PilgrimsTraverseDungeonId, floor) == expected,
-                $"Unexpected Pilgrim's Traverse speed eligibility for floor {floor}.");
+                    PotdMovementSpeedPolicy.PilgrimsTraverseDungeonId, floor),
+                $"Pilgrim's Traverse speed must be eligible on all floors including floor {floor}.");
         }
 
         Assert(!PotdMovementSpeedPolicy.IsEligibleFloor(0, 1) &&
@@ -383,31 +381,30 @@ internal static class Program
                !PotdMovementSpeedPolicy.IsEligibleFloor(2, 101),
             "Floors outside the Heaven-on-High 1-100 range must not enable speed adjustment.");
         Assert(!PotdMovementSpeedPolicy.IsEligibleFloor(3, 0) &&
-               !PotdMovementSpeedPolicy.IsEligibleFloor(3, 99) &&
                !PotdMovementSpeedPolicy.IsEligibleFloor(3, 101),
-            "Eureka Orthos floor 99 boss and out-of-range floors must not enable speed adjustment.");
+            "Out-of-range Eureka Orthos floors must not enable speed adjustment.");
         Assert(!PotdMovementSpeedPolicy.IsEligibleFloor(4, 0) &&
-               !PotdMovementSpeedPolicy.IsEligibleFloor(4, 99) &&
                !PotdMovementSpeedPolicy.IsEligibleFloor(4, 101),
-            "Pilgrim's Traverse floor 99 boss and out-of-range floors must not enable speed adjustment.");
+            "Out-of-range Pilgrim's Traverse floors must not enable speed adjustment.");
 
         Assert(PotdMovementSpeedPolicy.EstimateNavigationSpeed(1, 11, 9f, 6f, 0.5f, true) == 9f &&
                PotdMovementSpeedPolicy.EstimateNavigationSpeed(2, 91, 9f, 6f, 0.5f, true) == 9f &&
-               PotdMovementSpeedPolicy.EstimateNavigationSpeed(3, 51, 9f, 6f, 0.5f, true) == 9f &&
-               PotdMovementSpeedPolicy.EstimateNavigationSpeed(4, 21, 9f, 6f, 0.5f, true) == 9f,
+               PotdMovementSpeedPolicy.EstimateNavigationSpeed(3, 99, 9f, 6f, 0.5f, true) == 9f &&
+               PotdMovementSpeedPolicy.EstimateNavigationSpeed(4, 99, 9f, 6f, 0.5f, true) == 9f,
             "An effective native target speed must reach navigation without applying the multiplier twice.");
         Assert(PotdMovementSpeedPolicy.EstimateNavigationSpeed(1, 11, 0f, 6f, 0.5f, true) == 9f &&
                PotdMovementSpeedPolicy.EstimateNavigationSpeed(2, 91, 0f, 0f, 0.5f, true) == 9f &&
-               PotdMovementSpeedPolicy.EstimateNavigationSpeed(3, 51, 0f, 6f, 0.5f, true) == 9f &&
-               PotdMovementSpeedPolicy.EstimateNavigationSpeed(4, 21, 0f, 6f, 0.5f, true) == 9f,
-            "Without a native target speed, estimate from the base or default speed and the configured multiplier.");
+               PotdMovementSpeedPolicy.EstimateNavigationSpeed(3, 99, 0f, 6f, 0.5f, true) == 9f &&
+               PotdMovementSpeedPolicy.EstimateNavigationSpeed(3, 10, 0f, 6f, 0.5f, true) == 9f &&
+               PotdMovementSpeedPolicy.EstimateNavigationSpeed(4, 99, 0f, 6f, 0.5f, true) == 9f &&
+               PotdMovementSpeedPolicy.EstimateNavigationSpeed(4, 10, 0f, 6f, 0.5f, true) == 9f,
+            "Without a native target speed, estimate from the base or default speed and the configured multiplier on eligible floors.");
         Assert(PotdMovementSpeedPolicy.EstimateNavigationSpeed(1, 10, 0f, 6f, 0.5f, true) == 6f &&
                PotdMovementSpeedPolicy.EstimateNavigationSpeed(2, 100, 0f, 6f, 0.5f, true) == 6f &&
-               PotdMovementSpeedPolicy.EstimateNavigationSpeed(3, 99, 0f, 6f, 0.5f, true) == 6f &&
-               PotdMovementSpeedPolicy.EstimateNavigationSpeed(4, 99, 0f, 6f, 0.5f, true) == 6f &&
-               PotdMovementSpeedPolicy.EstimateNavigationSpeed(4, 10, 0f, 6f, 0.5f, true) == 6f &&
+               PotdMovementSpeedPolicy.EstimateNavigationSpeed(3, 99, 0f, 6f, 0.5f, false) == 6f &&
+               PotdMovementSpeedPolicy.EstimateNavigationSpeed(4, 99, 0f, 6f, 0.5f, false) == 6f &&
                PotdMovementSpeedPolicy.EstimateNavigationSpeed(1, 11, 0f, 6f, 0.5f, false) == 6f,
-            "Navigation must use the unadjusted fallback speed outside active non-boss floors.");
+            "Navigation must use the unadjusted fallback speed outside active floors or when disabled.");
 
         var profiles = new Dictionary<uint, DeepDungeonSpeedProfile>();
         var p1 = PotdMovementSpeedPolicy.ResolveProfile(profiles, 1, true, 0.75f, true);

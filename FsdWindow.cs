@@ -144,7 +144,7 @@ internal sealed class FsdWindow : Window
         ImGui.TextDisabled($"各深宮獨立配置：{summary}");
 
         ImGui.Separator();
-        ImGui.TextWrapped("本移速調整適用於全部四個深層迷宮（朝聖交錯路、死者宮殿、天之御柱、正統優雷卡），各深宮獨立儲存配置；首領層（整十層，以及朝聖交錯路／正統優雷卡 99 層）自動停用。");
+        ImGui.TextWrapped("本移速調整適用於全部四個深層迷宮且各自獨立儲存配置：死者宮殿與天之御柱於非首領層（整十層除外）生效；正統優雷卡與朝聖交錯路於所有樓層（含首領層）均生效。");
         ImGui.Separator();
         ImGui.TextWrapped("同時，本插件會在特定的層數阻止某些危險技能的釋放。");
         if (_potdSpeed.Status is { Length: > 0 } status)

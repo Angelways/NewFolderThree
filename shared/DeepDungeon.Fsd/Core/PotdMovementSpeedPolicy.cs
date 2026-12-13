@@ -53,9 +53,14 @@ public static class PotdMovementSpeedPolicy
         dungeonId is PalaceOfTheDeadDungeonId or HeavenOnHighDungeonId
             or EurekaOrthosDungeonId or PilgrimsTraverseDungeonId;
 
-    public static bool IsEligibleFloor(uint dungeonId, int floor) =>
-        floor >= 1 && floor <= MaximumFloor(dungeonId) && floor % 10 != 0 &&
-        !(dungeonId is EurekaOrthosDungeonId or PilgrimsTraverseDungeonId && floor == 99);
+    public static bool IsEligibleFloor(uint dungeonId, int floor) => dungeonId switch
+    {
+        PalaceOfTheDeadDungeonId => floor >= 1 && floor <= PalaceOfTheDeadMaximumFloor && floor % 10 != 0,
+        HeavenOnHighDungeonId => floor >= 1 && floor <= HeavenOnHighMaximumFloor && floor % 10 != 0,
+        EurekaOrthosDungeonId => floor >= 1 && floor <= EurekaOrthosMaximumFloor,
+        PilgrimsTraverseDungeonId => floor >= 1 && floor <= PilgrimsTraverseMaximumFloor,
+        _ => false
+    };
 
     public static int MaximumFloor(uint dungeonId) => dungeonId switch
     {
