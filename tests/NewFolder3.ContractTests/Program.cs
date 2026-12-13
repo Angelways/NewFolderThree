@@ -365,9 +365,17 @@ internal static class Program
                 $"Unexpected Eureka Orthos speed eligibility for floor {floor}.");
         }
 
+        for (int floor = 1; floor <= PotdMovementSpeedPolicy.PilgrimsTraverseMaximumFloor; floor++)
+        {
+            bool expected = floor % 10 != 0 && floor != 99;
+            Assert(PotdMovementSpeedPolicy.IsEligibleFloor(
+                    PotdMovementSpeedPolicy.PilgrimsTraverseDungeonId, floor) == expected,
+                $"Unexpected Pilgrim's Traverse speed eligibility for floor {floor}.");
+        }
+
         Assert(!PotdMovementSpeedPolicy.IsEligibleFloor(0, 1) &&
-               !PotdMovementSpeedPolicy.IsEligibleFloor(4, 11),
-            "Unknown dungeons and Pilgrim's Traverse must not enable PotD/HoH/EO speed adjustment.");
+               !PotdMovementSpeedPolicy.IsEligibleFloor(5, 11),
+            "Unknown dungeons must not enable speed adjustment.");
         Assert(!PotdMovementSpeedPolicy.IsEligibleFloor(1, 0) &&
                !PotdMovementSpeedPolicy.IsEligibleFloor(1, 201),
             "Floors outside the PotD 1-200 range must not enable speed adjustment.");
@@ -378,21 +386,50 @@ internal static class Program
                !PotdMovementSpeedPolicy.IsEligibleFloor(3, 99) &&
                !PotdMovementSpeedPolicy.IsEligibleFloor(3, 101),
             "Eureka Orthos floor 99 boss and out-of-range floors must not enable speed adjustment.");
+        Assert(!PotdMovementSpeedPolicy.IsEligibleFloor(4, 0) &&
+               !PotdMovementSpeedPolicy.IsEligibleFloor(4, 99) &&
+               !PotdMovementSpeedPolicy.IsEligibleFloor(4, 101),
+            "Pilgrim's Traverse floor 99 boss and out-of-range floors must not enable speed adjustment.");
 
         Assert(PotdMovementSpeedPolicy.EstimateNavigationSpeed(1, 11, 9f, 6f, 0.5f, true) == 9f &&
                PotdMovementSpeedPolicy.EstimateNavigationSpeed(2, 91, 9f, 6f, 0.5f, true) == 9f &&
-               PotdMovementSpeedPolicy.EstimateNavigationSpeed(3, 51, 9f, 6f, 0.5f, true) == 9f,
+               PotdMovementSpeedPolicy.EstimateNavigationSpeed(3, 51, 9f, 6f, 0.5f, true) == 9f &&
+               PotdMovementSpeedPolicy.EstimateNavigationSpeed(4, 21, 9f, 6f, 0.5f, true) == 9f,
             "An effective native target speed must reach navigation without applying the multiplier twice.");
         Assert(PotdMovementSpeedPolicy.EstimateNavigationSpeed(1, 11, 0f, 6f, 0.5f, true) == 9f &&
                PotdMovementSpeedPolicy.EstimateNavigationSpeed(2, 91, 0f, 0f, 0.5f, true) == 9f &&
-               PotdMovementSpeedPolicy.EstimateNavigationSpeed(3, 51, 0f, 6f, 0.5f, true) == 9f,
+               PotdMovementSpeedPolicy.EstimateNavigationSpeed(3, 51, 0f, 6f, 0.5f, true) == 9f &&
+               PotdMovementSpeedPolicy.EstimateNavigationSpeed(4, 21, 0f, 6f, 0.5f, true) == 9f,
             "Without a native target speed, estimate from the base or default speed and the configured multiplier.");
         Assert(PotdMovementSpeedPolicy.EstimateNavigationSpeed(1, 10, 0f, 6f, 0.5f, true) == 6f &&
                PotdMovementSpeedPolicy.EstimateNavigationSpeed(2, 100, 0f, 6f, 0.5f, true) == 6f &&
                PotdMovementSpeedPolicy.EstimateNavigationSpeed(3, 99, 0f, 6f, 0.5f, true) == 6f &&
-               PotdMovementSpeedPolicy.EstimateNavigationSpeed(4, 11, 0f, 6f, 0.5f, true) == 6f &&
+               PotdMovementSpeedPolicy.EstimateNavigationSpeed(4, 99, 0f, 6f, 0.5f, true) == 6f &&
+               PotdMovementSpeedPolicy.EstimateNavigationSpeed(4, 10, 0f, 6f, 0.5f, true) == 6f &&
                PotdMovementSpeedPolicy.EstimateNavigationSpeed(1, 11, 0f, 6f, 0.5f, false) == 6f,
             "Navigation must use the unadjusted fallback speed outside active non-boss floors.");
+
+        var profiles = new Dictionary<uint, DeepDungeonSpeedProfile>();
+        var p1 = PotdMovementSpeedPolicy.ResolveProfile(profiles, 1, true, 0.75f, true);
+        var p2 = PotdMovementSpeedPolicy.ResolveProfile(profiles, 2, true, 0.75f, true);
+        var p3 = PotdMovementSpeedPolicy.ResolveProfile(profiles, 3, true, 0.75f, true);
+        var p4 = PotdMovementSpeedPolicy.ResolveProfile(profiles, 4, true, 0.75f, true);
+        Assert(p1.Enabled && p1.SpeedAddition == 0.75f && p1.MaxAcceleration &&
+               p2.Enabled && p2.SpeedAddition == 0.75f &&
+               p3.Enabled && p3.SpeedAddition == 0.75f &&
+               !p4.Enabled && p4.SpeedAddition == 0.5f && !p4.MaxAcceleration,
+            "Dungeons 1-3 must migrate legacy speed settings while Pilgrim's Traverse starts disabled by default.");
+        p1.SpeedAddition = 0.25f;
+        p2.SpeedAddition = 1.25f;
+        p3.SpeedAddition = 0.60f;
+        p4.Enabled = true;
+        p4.SpeedAddition = 0.90f;
+        Assert(PotdMovementSpeedPolicy.ResolveProfile(profiles, 1, false, 0f, false).SpeedAddition == 0.25f &&
+               PotdMovementSpeedPolicy.ResolveProfile(profiles, 2, false, 0f, false).SpeedAddition == 1.25f &&
+               PotdMovementSpeedPolicy.ResolveProfile(profiles, 3, false, 0f, false).SpeedAddition == 0.60f &&
+               PotdMovementSpeedPolicy.ResolveProfile(profiles, 4, false, 0f, false).Enabled &&
+               PotdMovementSpeedPolicy.ResolveProfile(profiles, 4, false, 0f, false).SpeedAddition == 0.90f,
+            "All four deep dungeons must store and read independent speed profiles.");
     }
 
     private static void TestPotdMachinistActionBlock()
@@ -884,6 +921,11 @@ internal static class Program
         Assert(Vector3.Distance(eo.RelayPosition, new Vector3(17.6f, 20.6f, -664.8f)) < 0.01f &&
                Vector3.Distance(eo.EntrancePosition, new Vector3(669.2f, -1.2f, -112.3f)) < 0.01f,
             "Eureka Orthos relay and entrance coordinates must match verified world positions.");
+        Assert(EurekaOrthosTravelPolicy.IsWithinStrictNpcDistance(0.68f) &&
+               EurekaOrthosTravelPolicy.IsWithinStrictNpcDistance(0.88f) &&
+               !EurekaOrthosTravelPolicy.IsWithinStrictNpcDistance(1.0f) &&
+               !EurekaOrthosTravelPolicy.IsWithinStrictNpcDistance(1.2f),
+            "Both Eureka Orthos NPC approach positions must strictly enforce distance < 1.0m.");
 
         Assert(EurekaOrthosTravelPolicy.IsInEntranceZone(true, 6f, 50f) &&
                !EurekaOrthosTravelPolicy.IsInEntranceZone(true, 850f, 50f),

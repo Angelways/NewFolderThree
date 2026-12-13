@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using Dalamud.Configuration;
 using Dalamud.Plugin;
+using DeepDungeon.Fsd.Core;
 using DeepDungeon.Fsd.Runtime;
 
 namespace NewFolderThree;
@@ -19,6 +20,7 @@ public sealed class Configuration : IPluginConfiguration, IFsdSettingsStore
     public bool PotdSpeedEnabled { get; set; }
     public float PotdSpeedAddition { get; set; } = 0.5f;
     public bool PotdMaxAcceleration { get; set; }
+    public Dictionary<uint, DeepDungeonSpeedProfile> DeepDungeonSpeedProfiles { get; set; } = new();
     public bool PtKnockbackPreventionEnabled { get; set; } = true;
     public bool DeepDungeonForceMoveEnabled { get; set; } = true;
     public bool CommunityTelemetryEnabled { get; set; } = true;
@@ -46,6 +48,13 @@ public sealed class Configuration : IPluginConfiguration, IFsdSettingsStore
     public void SavePluginConfig()
         => (_pluginInterface ?? throw new InvalidOperationException("Standalone configuration is not initialized."))
             .SavePluginConfig(this);
+
+    public DeepDungeonSpeedProfile GetSpeedProfile(uint dungeonId)
+    {
+        DeepDungeonSpeedProfiles ??= new Dictionary<uint, DeepDungeonSpeedProfile>();
+        return PotdMovementSpeedPolicy.ResolveProfile(
+            DeepDungeonSpeedProfiles, dungeonId, PotdSpeedEnabled, PotdSpeedAddition, PotdMaxAcceleration);
+    }
 
     public string GetOrCreateCommunityEvidenceInstallationToken()
     {

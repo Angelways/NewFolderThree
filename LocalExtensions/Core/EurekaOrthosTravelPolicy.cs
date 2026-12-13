@@ -16,6 +16,10 @@ public static class EurekaOrthosTravelPolicy
     public const float RelayTeleportThresholdMeters = 80f;
     public const float RelayWalkOnlyDistanceMeters = 25f;
     public const float EntranceZoneRadiusMeters = 50f;
+    public const float StrictNpcInteractMaxDistance = 1.0f;
+
+    public static bool IsWithinStrictNpcDistance(float distanceToNpc) =>
+        float.IsFinite(distanceToNpc) && distanceToNpc < StrictNpcInteractMaxDistance;
 
     public static bool IsInEntranceZone(bool hasRelay, float distanceToEntrance, float entranceZoneRadius) =>
         !hasRelay || (float.IsFinite(distanceToEntrance) && distanceToEntrance <= entranceZoneRadius);

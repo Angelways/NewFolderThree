@@ -35,9 +35,9 @@ internal sealed unsafe class DeepDungeonSpeedController : IDisposable
     private readonly IGameInteropProvider _interop;
     private readonly ISigScanner _sigScanner;
     private readonly IPluginLog _log;
-    private readonly Func<bool> _enabled;
-    private readonly Func<float> _speedAddition;
-    private readonly Func<bool> _maxAcceleration;
+    private readonly Func<uint, bool> _enabled;
+    private readonly Func<uint, float> _speedAddition;
+    private readonly Func<uint, bool> _maxAcceleration;
     private Hook<SpeedDelegate>? _speedHook;
     private Hook<AccelerationDelegate>? _accelerationHook;
     private volatile bool _isEligibleFloor;
@@ -64,9 +64,9 @@ internal sealed unsafe class DeepDungeonSpeedController : IDisposable
         IGameInteropProvider interop,
         ISigScanner sigScanner,
         IPluginLog log,
-        Func<bool> enabled,
-        Func<float> speedAddition,
-        Func<bool> maxAcceleration)
+        Func<uint, bool> enabled,
+        Func<uint, float> speedAddition,
+        Func<uint, bool> maxAcceleration)
     {
         _framework = framework;
         _condition = condition;
@@ -114,6 +114,7 @@ internal sealed unsafe class DeepDungeonSpeedController : IDisposable
     private void Update(IFramework _)
     {
         var now = Stopwatch.GetTimestamp();
+        uint previousDungeonId = _currentDungeonId;
         try
         {
             ReadCurrentFloor(out uint dungeonId, out int floor);
@@ -142,21 +143,21 @@ internal sealed unsafe class DeepDungeonSpeedController : IDisposable
             return;
         }
 
-        if (now >= _nextStatusRefreshTimestamp)
+        if (previousDungeonId != _currentDungeonId || now >= _nextStatusRefreshTimestamp)
             RefreshRuntimeCache(now);
 
         UpdateHookState();
 
         if (_speedHook is null)
             _status = "移速簽章無法使用";
-        else if (!_enabled())
-            _status = "移速調整未啟用";
+        else if (!_enabled(_currentDungeonId))
+            _status = $"{CurrentDungeonName()}移速調整未啟用";
         else if (!float.IsFinite(GetFloat(ref _speedAdditionBits)) || GetFloat(ref _speedAdditionBits) == 0f)
-            _status = "移速增量為 0";
+            _status = $"{CurrentDungeonName()}移速增量為 0";
         else if (_speedBlockedByStatus)
             _status = "目前受限制狀態影響";
         else
-            _status = $"{CurrentDungeonName()} {_currentFloor} 層移速調整已啟用";
+            _status = $"{CurrentDungeonName()} {_currentFloor} 層移速調整已啟用（+{GetFloat(ref _speedAdditionBits):F2}）";
     }
 
     private unsafe void ReadCurrentFloor(out uint dungeonId, out int floor)
@@ -192,6 +193,7 @@ internal sealed unsafe class DeepDungeonSpeedController : IDisposable
         PotdMovementSpeedPolicy.PalaceOfTheDeadDungeonId => "死者宮殿",
         PotdMovementSpeedPolicy.HeavenOnHighDungeonId => "天之御柱",
         PotdMovementSpeedPolicy.EurekaOrthosDungeonId => "正統優雷卡",
+        PotdMovementSpeedPolicy.PilgrimsTraverseDungeonId => "朝聖交錯路",
         _ => string.Empty
     };
 
@@ -262,11 +264,12 @@ internal sealed unsafe class DeepDungeonSpeedController : IDisposable
     private void RefreshRuntimeCache(long now)
     {
         _nextStatusRefreshTimestamp = now + MillisecondsToTicks(100);
-        var configuredAddition = _speedAddition();
+        uint dungeonId = _currentDungeonId;
+        var configuredAddition = _speedAddition(dungeonId);
         var addition = float.IsFinite(configuredAddition)
             ? Math.Clamp(configuredAddition, 0f, 5f)
             : 0f;
-        var canAdjust = _speedHook is not null && _enabled() && _isEligibleFloor &&
+        var canAdjust = _speedHook is not null && _enabled(dungeonId) && _isEligibleFloor &&
                         addition != 0f;
         Volatile.Write(ref _speedAdditionBits,
             BitConverter.SingleToInt32Bits(addition));
@@ -298,10 +301,11 @@ internal sealed unsafe class DeepDungeonSpeedController : IDisposable
 
     private void UpdateHookState()
     {
+        uint dungeonId = _currentDungeonId;
         var addition = GetFloat(ref _speedAdditionBits);
-        var shouldEnableSpeed = _isEligibleFloor && _enabled() &&
+        var shouldEnableSpeed = _isEligibleFloor && _enabled(dungeonId) &&
                                 float.IsFinite(addition) && addition != 0f;
-        var shouldEnableAcceleration = _isEligibleFloor && _enabled() && _maxAcceleration();
+        var shouldEnableAcceleration = _isEligibleFloor && _enabled(dungeonId) && _maxAcceleration(dungeonId);
 
         if (_speedHook is not null && shouldEnableSpeed != _speedHookEnabled)
         {

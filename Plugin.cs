@@ -169,9 +169,9 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
                 interop,
                 sigScanner,
                 pluginLog,
-                () => configuration.PotdSpeedEnabled,
-                () => configuration.PotdSpeedAddition,
-                () => configuration.PotdMaxAcceleration);
+                dungeonId => configuration.GetSpeedProfile(dungeonId).Enabled,
+                dungeonId => configuration.GetSpeedProfile(dungeonId).SpeedAddition,
+                dungeonId => configuration.GetSpeedProfile(dungeonId).MaxAcceleration);
             _potdSpeed = potdSpeed;
             movement = new DeepDungeonMovementController(conditions, objectTable, interop, pluginLog, configuration);
             _movement = movement;

@@ -94,29 +94,57 @@ internal sealed class FsdWindow : Window
         ImGui.EndTabBar();
     }
 
+    private static readonly (uint DungeonId, string Label, string ShortLabel)[] SpeedDungeons =
+    [
+        (4u, "朝聖交錯路", "朝聖"),
+        (1u, "死者宮殿", "死宮"),
+        (2u, "天之御柱", "天宮"),
+        (3u, "正統優雷卡", "正統優雷卡")
+    ];
+
     private void DrawPotdSpeedSettings()
     {
-        bool enabled = _configuration.PotdSpeedEnabled;
-        bool changed = ImGui.Checkbox("啟用移速調整", ref enabled);
-
-        float addition = _configuration.PotdSpeedAddition;
-        changed |= ImGui.SliderFloat("移速倍率增量", ref addition, 0f, 5f, "%.2f");
-
-        bool maxAcceleration = _configuration.PotdMaxAcceleration;
-        changed |= ImGui.Checkbox("最大加速度", ref maxAcceleration);
-
-        if (changed)
+        if (ImGui.BeginTabBar("##deepDungeonSpeedTabs"))
         {
-            _configuration.PotdSpeedEnabled = enabled;
-            _configuration.PotdSpeedAddition = float.IsFinite(addition)
-                ? Math.Clamp(addition, 0f, 5f)
-                : 0f;
-            _configuration.PotdMaxAcceleration = maxAcceleration;
-            _configuration.SavePluginConfig();
+            foreach (var (dungeonId, label, _) in SpeedDungeons)
+            {
+                if (!ImGui.BeginTabItem($"{label}##speedTab_{dungeonId}"))
+                    continue;
+
+                var profile = _configuration.GetSpeedProfile(dungeonId);
+                bool enabled = profile.Enabled;
+                bool changed = ImGui.Checkbox($"啟用移速調整##speedEn_{dungeonId}", ref enabled);
+
+                float addition = profile.SpeedAddition;
+                changed |= ImGui.SliderFloat($"移速倍率增量##speedAdd_{dungeonId}", ref addition, 0f, 5f, "%.2f");
+
+                bool maxAcceleration = profile.MaxAcceleration;
+                changed |= ImGui.Checkbox($"最大加速度##speedAcc_{dungeonId}", ref maxAcceleration);
+
+                if (changed)
+                {
+                    profile.Enabled = enabled;
+                    profile.SpeedAddition = float.IsFinite(addition)
+                        ? Math.Clamp(addition, 0f, 5f)
+                        : 0f;
+                    profile.MaxAcceleration = maxAcceleration;
+                    _configuration.SavePluginConfig();
+                }
+
+                ImGui.EndTabItem();
+            }
+            ImGui.EndTabBar();
         }
 
+        var summary = string.Join(" | ", SpeedDungeons.Select(d =>
+        {
+            var p = _configuration.GetSpeedProfile(d.DungeonId);
+            return $"{d.ShortLabel}：{(p.Enabled ? $"+{p.SpeedAddition:F2}{(p.MaxAcceleration ? "/急加速" : "")}" : "關")}";
+        }));
+        ImGui.TextDisabled($"各深宮獨立配置：{summary}");
+
         ImGui.Separator();
-        ImGui.TextWrapped("本移速調整適用於死者宮殿、天之御柱及正統優雷卡，首領層（整十層及正統優雷卡 99 層）除外。");
+        ImGui.TextWrapped("本移速調整適用於全部四個深層迷宮（朝聖交錯路、死者宮殿、天之御柱、正統優雷卡），各深宮獨立儲存配置；首領層（整十層，以及朝聖交錯路／正統優雷卡 99 層）自動停用。");
         ImGui.Separator();
         ImGui.TextWrapped("同時，本插件會在特定的層數阻止某些危險技能的釋放。");
         if (_potdSpeed.Status is { Length: > 0 } status)
