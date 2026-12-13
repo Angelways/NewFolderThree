@@ -331,10 +331,13 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
         _reconnect.Dispose();
         _combatRecovery.Dispose();
         _potdActionBlocker.Dispose();
-        _application.Dispose();
-        _movement.Dispose();
-        _potdSpeed.Dispose();
-        _yAxis.Dispose();
+        try { _application.Dispose(); }
+        finally
+        {
+            _movement.Dispose();
+            _potdSpeed.Dispose();
+            _yAxis.Dispose();
+        }
         _communityEvidenceCollector?.Dispose();
         _usageTelemetryCollector?.Dispose();
         _longRunLogCollector?.Dispose();

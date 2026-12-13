@@ -155,6 +155,7 @@ public sealed partial class FsdApplication : IFsdApplication
     public FsdControlResult Stop()
     {
         ThrowIfDisposed();
+        GroundPullHeight.Interrupt();
         return _module.StopDeepDungeonFsd();
     }
 
@@ -178,15 +179,29 @@ public sealed partial class FsdApplication : IFsdApplication
         }
         catch
         {
+            GroundPullHeight.Interrupt();
             _module.SuspendBossMovement();
             throw;
         }
+        finally { GroundPullHeight.EndFrame(); }
     }
 
     public void Update() => Update(Service.Framework);
 
-    public void SuspendBossMovement() { ThrowIfDisposed(); _module.SuspendBossMovement(); }
-    public void SuspendForReconnect() { ThrowIfDisposed(); _module.SuspendForReconnect(); }
+    public void SuspendBossMovement()
+    {
+        ThrowIfDisposed();
+        GroundPullHeight.Interrupt();
+        _module.SuspendBossMovement();
+    }
+
+    public void SuspendForReconnect()
+    {
+        ThrowIfDisposed();
+        GroundPullHeight.Interrupt();
+        _module.SuspendForReconnect();
+    }
+
     public void ResumeAfterReconnect()
     {
         ThrowIfDisposed();
@@ -257,6 +272,7 @@ public sealed partial class FsdApplication : IFsdApplication
     {
         if (!_lifecycle.TryDispose())
             return;
+        GroundPullHeight.Interrupt();
         StopDebugNavigation();
         CombatPositionNavigation.ClearYOffsetProvider(_playerYOffsetProvider);
         try { _module.Dispose(); }
