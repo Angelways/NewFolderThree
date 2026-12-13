@@ -105,6 +105,7 @@ internal sealed class FloorKnowledge
     internal Vector3? ExactHoardPosition { get; private set; }
     internal int? ExactHoardRoomIndex { get; private set; }
     internal bool HoardRevealed { get; private set; }
+    internal bool ObservedTargetableBandedChest { get; private set; }
     internal (uint EntityId, ulong GameObjectId, Vector3 Position, int RoomIndex)? ObservedBandedChest { get; private set; }
     internal FloorHoardProjection HoardProjection { get; set; }
     internal int DeferredRequiredChestCount { get; set; }
@@ -263,6 +264,11 @@ internal sealed class FloorKnowledge
     internal void ObserveBanded(FloorObjectEvidence obj, int room)
     {
         ObserveHoardRevealed();
+        if (obj.IsTargetable && !ObservedTargetableBandedChest)
+        {
+            ObservedTargetableBandedChest = true;
+            Bump();
+        }
         var seen = (obj.EntityId, obj.GameObjectId, obj.Position, room);
         if (ObservedBandedChest == seen) return;
         ObservedBandedChest = seen;

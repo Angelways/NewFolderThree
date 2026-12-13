@@ -256,7 +256,7 @@ bool primaryOwnsOperation = true)
                 _siteDriver.ConfigureWork(
                     _ctx.DetailedMap, _ctx.Knowledge,
                     () => FloorWorkPolicyBuilder.Build(
-                        _ctx.FarmingPlan, SnapshotRunOptions()),
+                        _ctx.FarmingPlan, SnapshotRunOptions(), Floor),
                     RecordReplayEvent, CanClearChestOvercap);
             }
             _siteSearch = new Coord.SiteSearchBoundary(
@@ -658,6 +658,7 @@ bool primaryOwnsOperation = true)
             _pomanderActive[i] = _pomanderManager.IsActive((uint)i);
         }
         knowledge.SetPomanderSnapshot(_pomanderStock, _pomanderActive);
+        ObserveLocalRelicFrailtyInventory(dd);
         if (DungeonId == 3) ObserveDemicloneStock(dd);
         fk.ObserveNativeIntuition(_nativeIntuitionActive);
         fk.ObserveSightState(_chatWatchers?.SightState ?? SightUseState.None);
@@ -1037,6 +1038,8 @@ bool primaryOwnsOperation = true)
         if (entry.PendingGoldOvercapSlotIndex is { } slot)
             return CanUseGoldOvercapRelief(slot, _scopeDd);
         if (entry.PendingSilverOvercapStoneRowId is not { } reward) return false;
+        if (_scopeDd->DeepDungeonId == 4)
+            return ResolvePtSilverChestOvercap(entry, _scopeDd, atChest: false) != Coord.ChestOvercapProgress.PolicySkipped;
         // The summon message can arrive before the inventory update.
         if (DungeonId == 3 && ActiveChest == entry &&
             ItemUse.Pending?.Purpose == FloorItemUsePurpose.SilverChestOvercap) return true;
@@ -1049,9 +1052,11 @@ bool primaryOwnsOperation = true)
 
     private unsafe Coord.ChestOvercapProgress ResolveCoordChestOvercap(ChestEntry entry)
     {
+        var dd = _scopeDd;
+        if (dd != null && dd->DeepDungeonId == 4 && entry.Kind == FloorChestKind.Silver)
+            return ResolvePtSilverChestOvercap(entry, dd, atChest: true);
         if (entry.PendingGoldOvercapSlotIndex == null && entry.PendingSilverOvercapStoneRowId == null)
             return Coord.ChestOvercapProgress.Ready;
-        var dd = _scopeDd;
         if (dd == null) return Coord.ChestOvercapProgress.Waiting;
 
         // Inventory decides whether the chest can be opened again. The item
@@ -1144,7 +1149,11 @@ bool primaryOwnsOperation = true)
         if (ActiveChest is { PendingGoldOvercapSlotIndex: not null } or { PendingSilverOvercapStoneRowId: not null })
             return;
 
-        var decision = GeneralAutoPomanderPlanner.Decide(BuildGeneralAutoPomanderSnapshot(allowStatusOverlap: false, HasHarmfulFloorEffect(dd)));
+        var snapshot = BuildGeneralAutoPomanderSnapshot(allowStatusOverlap: false, HasHarmfulFloorEffect(dd));
+        var decision = GeneralAutoPomanderPlanner.Decide(snapshot);
+        if (decision.SlotIndex is not (FloorInitPlanner.PurityPomanderSlotIndex or FloorInitPlanner.SerenityPomanderSlotIndex) &&
+            (TryUseLocalFreeRangeIntuition(dd) || TryUseLocalRelicOffenseItem(dd, snapshot)))
+            return;
         if (decision.ShouldUse &&
             TryUsePomander(decision.SlotIndex!.Value, dd, decision.Reason!))
         {
@@ -1187,7 +1196,7 @@ bool primaryOwnsOperation = true)
         return new FloorInitSnapshot
         {
             CanAttemptPomanderUse = CanAttemptPomanderUse(),
-            BandedEnabled = SnapshotRunOptions().BandedEnabled,
+            BandedEnabled = SnapshotRunOptions().BandedEnabled && AllowsLocalAutomaticHoardTools,
             HasOpenedHoardThisFloor = cfk?.HoardAcquired == true,
             HoardOpportunity = DeepDungeonFloorsetTracker.GetCurrentOpportunity(dd->Floor),
             IntuitionActive = _nativeIntuitionActive,
@@ -1274,7 +1283,8 @@ bool primaryOwnsOperation = true)
 
     private bool ShouldUseGoldChestOvercapHoardPomander(uint slotIndex)
     {
-        if (_chatWatchers == null ||
+        if (!FreeBlindSearchPolicy.AllowsHoardTool(_ctx.FarmingPlan, Floor, slotIndex, overflow: true) ||
+            _chatWatchers == null ||
             IsPomanderBlockedForFloor(slotIndex) ||
             !SnapshotRunOptions().BandedEnabled ||
             _ctx.Knowledge.Floor?.HoardAcquired == true ||
@@ -1308,7 +1318,7 @@ bool primaryOwnsOperation = true)
         return new RoomFinishPomanderSnapshot
         {
             CanAttemptPomanderUse = CanAttemptPomanderUse(),
-            BandedEnabled = SnapshotRunOptions().BandedEnabled,
+            BandedEnabled = SnapshotRunOptions().BandedEnabled && AllowsLocalAutomaticHoardTools,
             HasOpenedHoardThisFloor = cfk?.HoardAcquired == true,
             FloorsetBandedCount = floorsetState.TotalHoardCount,
             HoardOpportunity = FloorsetHoardDistributionPolicy.Decide(
@@ -1364,7 +1374,13 @@ bool primaryOwnsOperation = true)
         FloorItemUsePurpose purpose = FloorItemUsePurpose.Automatic) =>
         this.Items.TryUsePomander(slotIndex, dd, reason, purpose) == true;
     private unsafe bool TryDispatchFloorStone(byte stoneId, InstanceContentDeepDungeon* dd, string reason,
-        FloorItemUsePurpose purpose) => this.Items.TryDispatchFloorStone(stoneId, dd, reason, purpose) == true;
+        FloorItemUsePurpose purpose)
+    {
+        if (!CanRequestLocalRelicMagicite(dd, stoneId)) return false;
+        bool sent = this.Items.TryDispatchFloorStone(stoneId, dd, reason, purpose) == true;
+        if (sent) RecordLocalRelicMagiciteRequest(dd, stoneId);
+        return sent;
+    }
 
     internal unsafe void ResolvePendingFloorItemUse(InstanceContentDeepDungeon* dd)
     {
@@ -1414,6 +1430,7 @@ bool primaryOwnsOperation = true)
         {
             _ctx?.Knowledge.Floor?.RecordConfirmedStoneUse(pending.Key.ItemId);
             byte stoneId = (byte)pending.Key.ItemId;
+            ObserveLocalRelicMagiciteConfirmation(stoneId);
             if (dd->DeepDungeonId == 4 && stoneId is 1 or 2) this.FarmingPassageItemConfirmed = true;
             // A confirmed Mazeroot IS this floor's natural reveal — mark
             // Sight confirmed regardless of purpose, without touching

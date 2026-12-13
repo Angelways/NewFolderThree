@@ -11,7 +11,7 @@ using OmenTools.Extensions;
 namespace DeepDungeon.Fsd.Dalamud.Runtime.Scenarios;
 
 /// <summary>One entry/exit attempt. Session owns continuation, prepared source and climb progress.</summary>
-internal sealed class FarmingScenario(FarmingSession session,
+internal sealed partial class FarmingScenario(FarmingSession session,
     CurrentDutyContinuation? currentDutyContinuation = null) : IScenario
 {
     private readonly CurrentDutyContinuation? _currentDutyContinuation = currentDutyContinuation;
@@ -48,10 +48,10 @@ internal sealed class FarmingScenario(FarmingSession session,
 
     public string Name => $"{DungeonShortLabel(session.Plan.DungeonId)} {session.Plan.DisplayName} ({(session.Plan.SaveUse == SaveUse.Prepared ? session.Source.Description : $"{session.NextFloor} 層")})";
     public bool IsComplete => _complete;
-    public bool ShouldLoop => _recoverFailure || !_aborted;
+    public bool ShouldLoop => (_recoverFailure || !_aborted) && !_stopAfterAttempt;
     public bool CountsAsCycle { get; private set; }
     public bool RecoversDutyFailure => _recoverFailure;
-    public bool RequiresDutyCompletionEvent => !session.Plan.ReusesSave && !_recoverFailure && !_aborted;
+    public bool RequiresDutyCompletionEvent => !_secondAlreadyComplete && !session.Plan.ReusesSave && !_recoverFailure && !_aborted;
 
     internal void SuspendForReconnect()
     {
@@ -133,6 +133,7 @@ internal sealed class FarmingScenario(FarmingSession session,
             // Until then no floor controller may act on this attempt.
             context.EntryReadyForDuty = false;
         }
+        InitializeLocalGripExchange();
     }
 
     public void Update(IFramework framework)
@@ -140,12 +141,15 @@ internal sealed class FarmingScenario(FarmingSession session,
         var ctx = _context;
         if (ctx == null || _complete) return;
         if (ctx.StatusIsError) { _complete = true; return; }
+        if (!ValidateLocalGripIdentity(ctx)) { _complete = ctx.StatusIsError; return; }
         if (ctx.TerminalReviewRequested)
         {
             _aborted = true;
             _complete = true;
             return;
         }
+        if (!_entered && session.PendingSecondSlot.HasValue && !PrepareSecondSave(ctx, framework)) return;
+        if (!_entered && !TryInitialGripExchange(ctx, framework)) return;
         if (!_entered && !TryEnterDuty(ctx, framework)) return;
         if (ctx.Duty.StateReadFailed || ctx.Duty.IsTransitioning || DutyState.IsClientTransitioning)
         {
@@ -202,6 +206,8 @@ internal sealed class FarmingScenario(FarmingSession session,
             if (ctx.DutyFailureObserved)
             {
                 if (ctx.TryHoldFailedAttempt("攻略失敗")) return;
+                if (FarmingSessionPolicy.RetriesAfterFailure(session.Plan))
+                    _recoverFailure = true;
                 RequestLeave();
                 return;
             }
@@ -256,6 +262,7 @@ internal sealed class FarmingScenario(FarmingSession session,
             return;
         }
         var decision = _exitDecision ??= FarmingSessionPolicy.Decide(session.Plan, result);
+        if (!TryReconcileFailedSave(ctx, result, ref decision)) return;
         if (session.PersistPause is { } persistPause)
         {
             if (!result.DutyCompleted || result.DutyFailed || result.Aborted || decision.Error.Length > 0)
@@ -283,7 +290,7 @@ internal sealed class FarmingScenario(FarmingSession session,
                 return;
             }
         }
-        if (decision.DeleteOwnedSave)
+        if (decision.DeleteOwnedSave && !_localDeleteDone)
         {
             if (session.OwnedSlot < 0)
             {
@@ -301,10 +308,22 @@ internal sealed class FarmingScenario(FarmingSession session,
             if (!_delete.Update(framework)) return;
             if (ctx.StatusIsError) { _complete = true; return; }
             session.ConfirmOwnedSaveDeleted();
+            _localDeleteDone = true;
         }
+        if (!TryPostExitGripExchange(ctx, result, framework)) return;
         CountsAsCycle = decision.CountCycle;
+        _stopAfterAttempt = decision.StopAfterAttempt;
         _recoverFailure = decision.RecoverFailure;
         session.CompleteAttempt(decision, ctx.HoardDiscoveries);
+        if (CountsAsCycle && TaskContinuationPolicy.Dual(session.Plan) && !session.SecondSave)
+        {
+            if (session.OwnedSlot is < 0 or > 1)
+            {
+                FinishPause(ctx, "無法確認第一個存檔，已停止。", error: true);
+                return;
+            }
+            session.QueueSecondSave(session.OwnedSlot);
+        }
         if (session.PersistPause != null)
         {
             FinishPause(ctx, "已完成最終層與收尾，任務已停止。");
@@ -319,7 +338,7 @@ internal sealed class FarmingScenario(FarmingSession session,
         }
         else
             ctx.StatusLine = decision.RecoverFailure && session.Plan.ReusesSave ? $"攻略失敗 {session.Failures} 次；已驗證原準備存檔，準備重入。"
-                : decision.RecoverFailure ? $"攻略失敗 {session.Failures} 次；從第 {session.NextFloor} 層重開。"
+                : decision.RecoverFailure ? $"攻略失敗 {session.Failures} 次；從第 {session.NextFloor} 層{(decision.DeleteOwnedSave ? "重開" : "續打")}。"
                 : decision.CountCycle ? "本輪完成；存檔收尾已驗證。"
                 : $"本組通關；將接續 {session.NextFloor} 層。";
         Service.Log.Info($"[Farming] mode={session.Plan.Mode}, entry={_entryFloor}, clear={ctx.DutyCompletionObserved}, failure={ctx.DutyFailureObserved}, harvest={ctx.HarvestComplete}, discoveries={ctx.HoardDiscoveries}, aborted={_aborted}, reason={ctx.AttemptAbortReason}, cycle={CountsAsCycle}, next={session.NextFloor}, deleteOwned={decision.DeleteOwnedSave}, source={session.Source.Description}");
@@ -445,9 +464,11 @@ internal sealed class FarmingScenario(FarmingSession session,
             else
             {
                 _creatingSave = true;
-                _entry = new(_dungeon, session.NextFloor, preferredSlot: 0,
-                    replacementSlot: ctx.Configuration.Farming.AutoDeleteSaveWhenFull
-                        ? (ctx.Configuration.Farming.FullSaveDeletionSlot == 0 ? 0 : 1) : null);
+                _entry = new(_dungeon, session.NextFloor, preferredSlot: session.RequiredEmptySlot ?? 0,
+                    replacementSlot: session.RequiredEmptySlot.HasValue ? null
+                        : ctx.Configuration.Farming.AutoDeleteSaveWhenFull
+                            ? (ctx.Configuration.Farming.FullSaveDeletionSlot == 0 ? 0 : 1) : null,
+                    strictSlot: session.RequiredEmptySlot.HasValue);
             }
             _entry.Prepare(ctx);
         }
@@ -502,6 +523,7 @@ internal sealed class FarmingScenario(FarmingSession session,
             }
             session.MarkResumed();
         }
+        if (session.SecondSave) session.Source.ReleaseCheckpointPin();
         BeginDuty(ctx, entry.Floor);
         return true;
     }
@@ -562,7 +584,11 @@ internal sealed class FarmingScenario(FarmingSession session,
         _entranceTravel?.Dispose();
         _entry?.Dispose();
         _verification?.Dispose();
+        _failureVerification?.Dispose();
+        _secondReader?.Dispose();
+        _secondDelete = null;
         _exit?.Dispose();
+        _gripFlow?.Dispose();
         _context = null;
     }
 }

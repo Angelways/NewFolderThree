@@ -359,7 +359,7 @@ internal sealed class CoordPipeline
             {
                 ObjectiveSiteKind.ConfirmedChest
                     => new OpenChestOp((uint)head.Value.ActorId, sb.Floor.ChestLedger, head.Value.Position),
-                ObjectiveSiteKind.BandedHoard => new CollectHoardOp(sb.Floor, head.Value.Position),
+                ObjectiveSiteKind.BandedHoard => new CollectHoardOp(sb.Floor, head.Value.Position, head.Value.IncidentalHoard),
                 ObjectiveSiteKind.Passage
                     => new ExitPassageOp(
                         facts.PassageDestination ?? head.Value.Position,

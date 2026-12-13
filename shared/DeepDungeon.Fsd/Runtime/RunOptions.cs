@@ -49,6 +49,7 @@ namespace DeepDungeon.Fsd.Runtime
 		public bool OpenGold = false;
 		public bool OpenSilver = false;
 		public bool OpenBronze = false;
+		public bool? LocalAggressiveChestInteraction;
 
 		public bool BandedEnabled = true;
         public bool HarvestChestsRequired;
@@ -65,6 +66,7 @@ namespace DeepDungeon.Fsd.Runtime
 				OpenGold = OpenGold,
 				OpenSilver = OpenSilver,
 				OpenBronze = OpenBronze,
+				LocalAggressiveChestInteraction = LocalAggressiveChestInteraction,
 				BandedEnabled = BandedEnabled,
                 HarvestChestsRequired = HarvestChestsRequired,
                 DiscoveryOnly = DiscoveryOnly,

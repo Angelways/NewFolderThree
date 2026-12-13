@@ -28,9 +28,10 @@ internal sealed class DungeonExitController(bool returnToEntrance, uint entrance
     private static readonly uint[] RestWarpRowIds = [131612, 131236, 131298, 131517];
     private RunContext? _context;
     private NavigationHelper? _navigation;
-    private EntryDispatchGate _dispatch = new();
+    private EntryDispatchGate _dispatch = new(InteractionTiming.GetTransitionRetryMilliseconds());
     private string _dutyPrompt = "", _resultTitle = "", _resultExit = "", _status = "";
     private readonly HashSet<string> _restPrompts = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _nativeExitPrompts = new(StringComparer.Ordinal);
     private long _nextRead, _lastRequest = long.MinValue;
     public bool IsPrepared => _context != null;
     public ExitOutcome Outcome { get; private set; }
@@ -39,7 +40,7 @@ internal sealed class DungeonExitController(bool returnToEntrance, uint entrance
     {
         _context = context;
         _navigation = new(context.Navigator);
-        _dispatch = new();
+        _dispatch = new(InteractionTiming.GetTransitionRetryMilliseconds());
         _nextRead = 0;
         _lastRequest = long.MinValue;
         Outcome = ExitOutcome.Pending;
@@ -51,6 +52,13 @@ internal sealed class DungeonExitController(bool returnToEntrance, uint entrance
         {
             string q = PtEntryText.Normalize(warpSheet.GetRow(warpId).Question.ExtractText());
             if (q.Length > 0) _restPrompts.Add(q);
+        }
+        _nativeExitPrompts.Clear();
+        var nativePrompts = Service.DataManager.GetExcelSheet<Lumina.Excel.Sheets.GimmickYesNo>();
+        foreach (uint rowId in ExitConfirmationPolicy.NativeExitPromptRows)
+        {
+            string q = PtEntryText.Normalize(nativePrompts.GetRow(rowId).Message.ExtractText());
+            if (q.Length > 0) _nativeExitPrompts.Add(q);
         }
         _resultTitle = PtEntryText.Normalize(Service.DataManager.GetExcelSheet<Lumina.Excel.Sheets.Addon>().GetRow(10438).Text.ExtractText());
         _resultExit = PtEntryText.Normalize(Service.DataManager.GetExcelSheet<Lumina.Excel.Sheets.Addon>().GetRow(10444).Text.ExtractText());
@@ -73,7 +81,7 @@ internal sealed class DungeonExitController(bool returnToEntrance, uint entrance
             ctx.DutyFailureObserved && Service.LocalPlayer is { IsDead: true };
         var facts = new ExitFacts(false, ctx.Duty.IsInDuty, atEntrance, !ctx.Duty.IsInDuty && exit != null,
             !deadSummitRetry && Service.Condition[global::Dalamud.Game.ClientState.Conditions.ConditionFlag.InCombat], ui.Kind,
-            ctx.Duty.IsInDuty && exit != null);
+            ctx.Duty.IsInDuty && exit != null) { ResultWindowPresent = ui.ResultWindowPresent };
         var action = ExitUiPolicy.Decide(facts, returnToEntrance);
         string scope = $"{Service.ClientState.TerritoryType}:{facts.InDuty}";
         string actionName = action.ToString();
@@ -90,8 +98,7 @@ internal sealed class DungeonExitController(bool returnToEntrance, uint entrance
         bool canRetryConfirmation = false;
         if (_dispatch.Pending is { } pending)
         {
-            if (pending.Scope != scope ||
-                pending.Action == nameof(ExitAction.LeaveResult) && action is ExitAction.ConfirmDutyExit or ExitAction.ConfirmRestExit ||
+            if (ExitReceiptPolicy.ShouldClear(pending, scope, action) ||
                 ui.Kind == ExitUiKind.None && _dispatch.ResultStillUnconfirmed(now) &&
                 action is ExitAction.RequestDutyExit or ExitAction.ApproachDutyExit or ExitAction.ApproachRestExit)
                 _dispatch.ClearReceipt();
@@ -123,7 +130,7 @@ internal sealed class DungeonExitController(bool returnToEntrance, uint entrance
             return Outcome;
         }
         if (action is ExitAction.RequestDutyExit or ExitAction.ApproachRestExit or ExitAction.ApproachDutyExit &&
-            _lastRequest != long.MinValue && now - _lastRequest < InteractionTiming.GetRetryMilliseconds()) return Outcome;
+            _lastRequest != long.MinValue && now - _lastRequest < InteractionTiming.GetTransitionRetryMilliseconds()) return Outcome;
         if (action is ExitAction.ApproachRestExit or ExitAction.ApproachDutyExit)
         {
             var player = Service.LocalPlayer;
@@ -181,23 +188,46 @@ internal sealed class DungeonExitController(bool returnToEntrance, uint entrance
     }
 
     private readonly record struct ExitUiObservation(
-        ExitUiKind Kind, nint Address, string Revision, bool ConfirmDisabled = false, string? Prompt = null);
+        ExitUiKind Kind, nint Address, string Revision, bool ConfirmDisabled = false, string? Prompt = null,
+        bool ResultWindowPresent = false);
 
     private unsafe ExitUiObservation ReadUi(bool inDuty)
     {
-        if (DeepDungeonUi.TryGetAddon("SelectYesno", out var yesno))
+        bool resultPresent = DeepDungeonUi.TryGetVisibleAddon("DeepDungeonResult", out var result);
+        if (DeepDungeonUi.TryGetVisibleAddon("SelectYesno", out var yesno))
         {
             string identity = $"SelectYesno:{yesno->Id}:{(nint)yesno:X}";
             if (!yesno->IsAddonAndNodesReady() ||
                 !DeepDungeonUi.TryGetConfirmationPromptText(yesno, out var prompt, out _))
-                return new(ExitUiKind.Incomplete, (nint)yesno, identity);
+                return new(ExitUiKind.Incomplete, (nint)yesno, identity, ResultWindowPresent: resultPresent);
             string text = PtEntryText.Normalize(prompt);
             var button = ((AddonSelectYesno*)yesno)->YesButton;
-            var kind = text.Length > 0 && text == _dutyPrompt ? ExitUiKind.DutyConfirmation
-                : text.Length > 0 && _restPrompts.Contains(text) ? ExitUiKind.RestConfirmation : ExitUiKind.Unknown;
+            bool terminalExitReady = _context is { } context && ExitConfirmationPolicy.CanConfirmNativeExit(
+                context.Duty.DungeonId, context.Duty.Floor, inDuty, resultPresent,
+                context.TerminalRoomObserved, context.TerminalRewardsRequired, context.DutyCompletionObserved);
+            var kind = ExitConfirmationPolicy.Classify(text, _dutyPrompt, _restPrompts,
+                _nativeExitPrompts, terminalExitReady);
             bool disabled = button != null && !button->IsEnabled && kind != ExitUiKind.Unknown;
             return new(button == null || disabled ? ExitUiKind.Incomplete : kind,
-                (nint)yesno, identity + ":" + text, disabled, text);
+                (nint)yesno, identity + ":" + text, disabled, text, resultPresent);
+        }
+        if (resultPresent)
+        {
+            string identity = $"DeepDungeonResult:{result->Id}:{(nint)result:X}";
+            if (!result->IsAddonAndNodesReady())
+                return new(ExitUiKind.Incomplete, (nint)result, identity, ResultWindowPresent: true);
+            var titleNode = result->UldManager.SearchNodeById(2);
+            var title = titleNode == null ? null : titleNode->GetAsAtkTextNode();
+            var buttonNode = result->UldManager.SearchNodeById(25);
+            var button = buttonNode == null ? null : buttonNode->GetAsAtkComponentButton();
+            if (title == null || button == null || button->ButtonTextNode == null)
+                return new(ExitUiKind.Incomplete, (nint)result, identity, ResultWindowPresent: true);
+            string titleText = PtEntryText.Normalize(title->NodeText.ExtractText());
+            string buttonText = PtEntryText.Normalize(button->ButtonTextNode->NodeText.ExtractText());
+            bool recognized = _resultTitle.Length > 0 && titleText == _resultTitle && buttonText == _resultExit;
+            bool disabled = recognized && !button->IsEnabled;
+            return new(disabled ? ExitUiKind.Incomplete : recognized ? ExitUiKind.Result : ExitUiKind.Unknown,
+                (nint)result, identity + ":" + titleText + ":" + buttonText, disabled, buttonText, true);
         }
         if (!inDuty)
         {
@@ -205,38 +235,17 @@ internal sealed class DungeonExitController(bool returnToEntrance, uint entrance
                 if (DeepDungeonUi.TryGetAddon(name, out var addon))
                     return new(ExitUiKind.Unknown, (nint)addon, $"{name}:{addon->Id}:{(nint)addon:X}");
         }
-        if (DeepDungeonUi.TryGetAddon("DeepDungeonResult", out var result))
-        {
-            string identity = $"DeepDungeonResult:{result->Id}:{(nint)result:X}";
-            if (!result->IsAddonAndNodesReady()) return new(ExitUiKind.Incomplete, (nint)result, identity);
-            var titleNode = result->UldManager.SearchNodeById(2);
-            var title = titleNode == null ? null : titleNode->GetAsAtkTextNode();
-            var buttonNode = result->UldManager.SearchNodeById(25);
-            var button = buttonNode == null ? null : buttonNode->GetAsAtkComponentButton();
-            if (title == null || button == null || button->ButtonTextNode == null)
-                return new(ExitUiKind.Incomplete, (nint)result, identity);
-            string titleText = PtEntryText.Normalize(title->NodeText.ExtractText());
-            string buttonText = PtEntryText.Normalize(button->ButtonTextNode->NodeText.ExtractText());
-            bool recognized = _resultTitle.Length > 0 && titleText == _resultTitle && buttonText == _resultExit;
-            bool disabled = recognized && !button->IsEnabled;
-            return new(disabled ? ExitUiKind.Incomplete : recognized ? ExitUiKind.Result : ExitUiKind.Unknown,
-                (nint)result, identity + ":" + titleText + ":" + buttonText, disabled, buttonText);
-        }
         return new(ExitUiKind.None, 0, "none");
     }
 
     private static global::Dalamud.Game.ClientState.Objects.Types.IGameObject? FindResultExit(RunContext context)
     {
-        if (!context.TerminalRoomObserved || context.TerminalRewardsRequired || !context.DutyCompletionObserved)
+        if (!context.TerminalRoomObserved || context.TerminalRewardsRequired || !context.DutyCompletionObserved ||
+            !TerminalRewardExitPolicy.TryGetExitBaseId(context.Duty.DungeonId, context.Duty.Floor, out var exitBaseId))
             return null;
-        uint dungeon = context.Duty.DungeonId;
-        int floor = context.Duty.Floor;
-        bool hasExit = TerminalRewardRoom.Find(dungeon, floor) == TerminalRewardRoom.Potd200 ||
-            ResultAltarPolicy.TryGet(dungeon, floor, out var altar) && altar.Evidence == ResultAltarEvidence.NewExit;
-        if (!hasExit) return null;
         foreach (var obj in Service.GameObjects)
             if (obj.ObjectKind == global::Dalamud.Game.ClientState.Objects.Enums.ObjectKind.EventObj &&
-                obj.BaseId == ResultAltarPolicy.ExitBaseId && obj.IsTargetable) return obj;
+                obj.BaseId == exitBaseId && obj.IsTargetable) return obj;
         return null;
     }
 

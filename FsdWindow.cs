@@ -116,7 +116,7 @@ internal sealed class FsdWindow : Window
         }
 
         ImGui.Separator();
-        ImGui.TextWrapped("本移速調整適用於死者宮殿及天之御柱，整十層除外。");
+        ImGui.TextWrapped("本移速調整適用於死者宮殿、天之御柱及正統優雷卡，首領層（整十層及正統優雷卡 99 層）除外。");
         ImGui.Separator();
         ImGui.TextWrapped("同時，本插件會在特定的層數阻止某些危險技能的釋放。");
         if (_potdSpeed.Status is { Length: > 0 } status)

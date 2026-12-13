@@ -191,6 +191,7 @@ internal sealed unsafe class DeepDungeonSpeedController : IDisposable
     {
         PotdMovementSpeedPolicy.PalaceOfTheDeadDungeonId => "死者宮殿",
         PotdMovementSpeedPolicy.HeavenOnHighDungeonId => "天之御柱",
+        PotdMovementSpeedPolicy.EurekaOrthosDungeonId => "正統優雷卡",
         _ => string.Empty
     };
 

@@ -7,10 +7,13 @@ internal enum HoardSearchStatus { Waiting, Done, Active, Blocked, Exhausted }
 
 internal readonly record struct FloorHoardProjection(HoardFact Fact, HoardSearchStatus SearchStatus)
 {
-    internal static HoardFact ReadFact(FloorKnowledge floor, bool enabled, FloorsetHoardOpportunity opportunity)
+    internal static HoardFact ReadFact(FloorKnowledge floor, bool enabled, FloorsetHoardOpportunity opportunity,
+        bool collectRevealed = false)
     {
-        if (!enabled) return HoardFact.Disabled;
         if (floor.HoardAcquired) return HoardFact.Acquired;
+        if (collectRevealed && floor.ObservedTargetableBandedChest)
+            return HoardFact.Revealed;
+        if (!enabled) return HoardFact.Disabled;
         if (floor.HoardRevealed) return HoardFact.Revealed;
         if (floor.ChatSaysNoHoard || floor.InheritedNoHoardInferred ||
             opportunity is FloorsetHoardOpportunity.Maxed or FloorsetHoardOpportunity.ExcludedByDistribution)

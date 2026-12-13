@@ -18,10 +18,10 @@ internal sealed class DungeonEntryController : IDisposable
     private readonly DungeonData _dungeon;
     private readonly int _requestedFloor, _preferredSlot;
     private readonly PreparedSaveBinding? _prepared;
-    private readonly bool _verifyOnly;
+    private readonly bool _verifyOnly, _strictSlot;
     private readonly int? _replacementSlot;
     private EntranceWindowCleanup _cleanup = new();
-    private EntryDispatchGate _dispatch = new();
+    private EntryDispatchGate _dispatch = new(InteractionTiming.GetTransitionRetryMilliseconds());
     private RunContext? _context;
     private PtEntryText? _text;
     private NavigationHelper? _navigation;
@@ -38,14 +38,18 @@ internal sealed class DungeonEntryController : IDisposable
     public SaveSlotSnapshot? ReplacementCandidate { get; private set; }
 
     public DungeonEntryController(DungeonData dungeon, int floor, int preferredSlot = 0,
-        PreparedSaveBinding? prepared = null, bool verifyOnly = false, int? replacementSlot = null)
+        PreparedSaveBinding? prepared = null, bool verifyOnly = false, int? replacementSlot = null,
+        bool strictSlot = false)
     {
+        if ((prepared?.InspectSlot != null || prepared?.FailedAttemptFloor != null) && !verifyOnly)
+            throw new ArgumentException("只讀驗證綁定只能用於驗證模式。", nameof(prepared));
         _dungeon = dungeon;
         _requestedFloor = floor;
         _preferredSlot = preferredSlot;
         _prepared = prepared;
         _verifyOnly = verifyOnly;
         _replacementSlot = replacementSlot;
+        _strictSlot = strictSlot;
     }
 
     public void Prepare(RunContext context)
@@ -58,7 +62,7 @@ internal sealed class DungeonEntryController : IDisposable
             _text = PtEntryText.ForDungeon(_dungeon.DutyDungeonId);
             if (_prepared == null) _ = _text.FloorLabel(_requestedFloor);
             _cleanup = new();
-            _dispatch = new();
+            _dispatch = new(InteractionTiming.GetTransitionRetryMilliseconds());
             _panelsAbsentSince = 0;
             SetStatus("等待可識別的入口 UI。");
         }
@@ -140,7 +144,7 @@ internal sealed class DungeonEntryController : IDisposable
         // Between server-driven dialogs the parent list can briefly be exposed.
         // Do not submit a second slot request before the next modal arrives.
         if (decision.Action is EntryAction.OpenSaves or EntryAction.SelectSave &&
-            _lastNativeRequestAt != long.MinValue && now - _lastNativeRequestAt < 1200)
+            _lastNativeRequestAt != long.MinValue && now - _lastNativeRequestAt < 500)
             return Result;
 
         if (decision.Action == EntryAction.SelectSave)
@@ -154,7 +158,7 @@ internal sealed class DungeonEntryController : IDisposable
             }
             else if (_bound == null)
             {
-                var candidates = ui.Slots.Where(slot => slot.Empty && slot.Enterable).ToArray();
+                var candidates = ui.Slots.Where(slot => slot.Empty && slot.Enterable && (!_strictSlot || slot.Index == _preferredSlot)).ToArray();
                 if (candidates.Length == 0)
                 {
                     const string full = "存檔列表沒有可用空槽，無法新建。";
@@ -173,7 +177,7 @@ internal sealed class DungeonEntryController : IDisposable
         }
         if (decision.Action == EntryAction.InteractNpc)
         {
-            if (_lastNativeRequestAt != long.MinValue && now - _lastNativeRequestAt < InteractionTiming.GetRetryMilliseconds()) return Result;
+            if (_lastNativeRequestAt != long.MinValue && now - _lastNativeRequestAt < InteractionTiming.GetTransitionRetryMilliseconds()) return Result;
             ApproachNpc(now);
             return Result;
         }

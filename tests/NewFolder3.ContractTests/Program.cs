@@ -31,6 +31,14 @@ internal static class Program
         passed += Run("stable-passage-room-routing", TestStablePassageRoomRouting);
         passed += Run("hoh-open-floor-safety-policy", TestHohOpenFloorSafetyPolicy);
         passed += Run("eureka-orthos-farming-compatibility", TestEurekaOrthosFarmingCompatibility);
+        passed += Run("pt-silver-chest-overcap", TestPtSilverChestOvercap);
+        passed += Run("blind-hoard-probe-merge", TestBlindHoardProbeMerge);
+        passed += Run("free-blind-search-policy", TestFreeBlindSearchPolicy);
+        passed += Run("boss-approach-preparation", TestBossApproachPreparation);
+        passed += Run("bundled-offline-detailed-maps", TestBundledOfflineDetailedMaps);
+        passed += Run("aetherpool-exchange-and-relic-policies", TestAetherpoolExchangeAndRelicPolicies);
+        passed += Run("failure-recovery-and-exit-policies", TestFailureRecoveryAndExitPolicies);
+        passed += Run("free-exploration-external-and-dual-save", TestFreeExplorationExternalAndDualSave);
         Console.WriteLine($"NewFolderThree contract tests: {passed} passed");
         return 0;
     }
@@ -224,7 +232,7 @@ internal static class Program
 
     private static void TestCurrentDutyContinuationFloorRouting()
     {
-        foreach (var (dungeon, maxFloor) in new (uint, int)[] { (1, 200), (2, 100) })
+        foreach (var (dungeon, maxFloor) in new (uint, int)[] { (1, 200), (2, 100), (3, 100) })
         {
             for (int floor = 1; floor <= maxFloor; floor++)
             {
@@ -243,8 +251,9 @@ internal static class Program
 
         Assert(!CurrentDutyContinuationPolicy.TryCreate(4, 1, out _, out _) &&
                !CurrentDutyContinuationPolicy.TryCreate(1, 0, out _, out _) &&
-               !CurrentDutyContinuationPolicy.TryCreate(2, 101, out _, out _),
-            "Only valid floors in PotD and Heaven-on-High can use current-duty continuation.");
+               !CurrentDutyContinuationPolicy.TryCreate(2, 101, out _, out _) &&
+               !CurrentDutyContinuationPolicy.TryCreate(3, 101, out _, out _),
+            "Only valid floors in PotD, Heaven-on-High, and Eureka Orthos can use current-duty continuation.");
 
         var plan = new FarmingPlan(FarmingMode.DeepProgression, SaveUse.Create, 41, 1, false, false, true, true, false)
         { DungeonId = 1, ContinuesExistingProgress = true };
@@ -347,24 +356,40 @@ internal static class Program
                 $"Unexpected Heaven-on-High speed eligibility for floor {floor}.");
         }
 
-        Assert(!PotdMovementSpeedPolicy.IsEligibleFloor(0, 1),
-            "Unknown dungeons must not enable PotD speed adjustment.");
+        for (int floor = 1; floor <= PotdMovementSpeedPolicy.EurekaOrthosMaximumFloor; floor++)
+        {
+            bool expected = floor % 10 != 0 && floor != 99;
+            Assert(PotdMovementSpeedPolicy.IsEligibleFloor(
+                    PotdMovementSpeedPolicy.EurekaOrthosDungeonId, floor) == expected,
+                $"Unexpected Eureka Orthos speed eligibility for floor {floor}.");
+        }
+
+        Assert(!PotdMovementSpeedPolicy.IsEligibleFloor(0, 1) &&
+               !PotdMovementSpeedPolicy.IsEligibleFloor(4, 11),
+            "Unknown dungeons and Pilgrim's Traverse must not enable PotD/HoH/EO speed adjustment.");
         Assert(!PotdMovementSpeedPolicy.IsEligibleFloor(1, 0) &&
                !PotdMovementSpeedPolicy.IsEligibleFloor(1, 201),
             "Floors outside the PotD 1-200 range must not enable speed adjustment.");
         Assert(!PotdMovementSpeedPolicy.IsEligibleFloor(2, 0) &&
                !PotdMovementSpeedPolicy.IsEligibleFloor(2, 101),
             "Floors outside the Heaven-on-High 1-100 range must not enable speed adjustment.");
+        Assert(!PotdMovementSpeedPolicy.IsEligibleFloor(3, 0) &&
+               !PotdMovementSpeedPolicy.IsEligibleFloor(3, 99) &&
+               !PotdMovementSpeedPolicy.IsEligibleFloor(3, 101),
+            "Eureka Orthos floor 99 boss and out-of-range floors must not enable speed adjustment.");
 
         Assert(PotdMovementSpeedPolicy.EstimateNavigationSpeed(1, 11, 9f, 6f, 0.5f, true) == 9f &&
-               PotdMovementSpeedPolicy.EstimateNavigationSpeed(2, 91, 9f, 6f, 0.5f, true) == 9f,
+               PotdMovementSpeedPolicy.EstimateNavigationSpeed(2, 91, 9f, 6f, 0.5f, true) == 9f &&
+               PotdMovementSpeedPolicy.EstimateNavigationSpeed(3, 51, 9f, 6f, 0.5f, true) == 9f,
             "An effective native target speed must reach navigation without applying the multiplier twice.");
         Assert(PotdMovementSpeedPolicy.EstimateNavigationSpeed(1, 11, 0f, 6f, 0.5f, true) == 9f &&
-               PotdMovementSpeedPolicy.EstimateNavigationSpeed(2, 91, 0f, 0f, 0.5f, true) == 9f,
+               PotdMovementSpeedPolicy.EstimateNavigationSpeed(2, 91, 0f, 0f, 0.5f, true) == 9f &&
+               PotdMovementSpeedPolicy.EstimateNavigationSpeed(3, 51, 0f, 6f, 0.5f, true) == 9f,
             "Without a native target speed, estimate from the base or default speed and the configured multiplier.");
         Assert(PotdMovementSpeedPolicy.EstimateNavigationSpeed(1, 10, 0f, 6f, 0.5f, true) == 6f &&
                PotdMovementSpeedPolicy.EstimateNavigationSpeed(2, 100, 0f, 6f, 0.5f, true) == 6f &&
-               PotdMovementSpeedPolicy.EstimateNavigationSpeed(3, 11, 0f, 6f, 0.5f, true) == 6f &&
+               PotdMovementSpeedPolicy.EstimateNavigationSpeed(3, 99, 0f, 6f, 0.5f, true) == 6f &&
+               PotdMovementSpeedPolicy.EstimateNavigationSpeed(4, 11, 0f, 6f, 0.5f, true) == 6f &&
                PotdMovementSpeedPolicy.EstimateNavigationSpeed(1, 11, 0f, 6f, 0.5f, false) == 6f,
             "Navigation must use the unadjusted fallback speed outside active non-boss floors.");
     }
@@ -484,7 +509,10 @@ internal static class Program
                 contributesAnonymousEvidence: false,
                 deleteCatalogsWhenDisabled: false,
                 supportsControlledPtSurvey: false);
-            using var manager = new DetailedMapCatalogManager(configRoot, options);
+            using var manager = new DetailedMapCatalogManager(
+                configRoot,
+                options,
+                bundledCatalogRoot: Path.Combine(configRoot, "no-bundled-maps"));
             Assert(
                 !manager.HasOnlineCatalogService,
                 "Catalog manager must report no online catalog service.");
@@ -608,6 +636,240 @@ internal static class Program
         settings.SetMode(3, FarmingMode.NormalSummit);
         Assert(settings.GetMode(3) == FarmingMode.NormalSummit && settings.GetMode(4) == FarmingMode.Hoard,
             "Setting Eureka Orthos mode must remain isolated from Pilgrim's Traverse mode.");
+    }
+
+    private static void TestPtSilverChestOvercap()
+    {
+        var tracker = new PtSilverChestOvercap();
+        Assert(tracker.EvaluateWithoutReply(10, 1000, 3, hasDispatched: false, awaitingReply: false) == PtSilverChestRelief.Ready,
+            "First interaction on a full incense stock must still run in case the chest awards aetherpool.");
+        Assert(tracker.EvaluateWithoutReply(10, 1000, 3, hasDispatched: true, awaitingReply: true) == PtSilverChestRelief.Waiting,
+            "Awaiting reply within the relief window must wait.");
+        Assert(tracker.EvaluateWithoutReply(10, 1000 + PtSilverChestOvercap.ReliefWindowMilliseconds, 3, hasDispatched: true, awaitingReply: false) == PtSilverChestRelief.Skip,
+            "Expiring the relief window without space must skip the chest.");
+        Assert(tracker.Abandon(10) && tracker.IsAbandoned(10) &&
+               tracker.Evaluate(10, 2000, 2, false, true, true) == PtSilverChestRelief.Skip,
+            "An abandoned chest must remain skipped for the floor.");
+        Assert(tracker.Evaluate(20, 5000, 3, false, true, true) == PtSilverChestRelief.Use &&
+               tracker.Evaluate(20, 6000, 2, false, true, true) == PtSilverChestRelief.Ready,
+            "Usable incense must dispatch relief and return Ready once inventory drops below 3.");
+    }
+
+    private static void TestBlindHoardProbeMerge()
+    {
+        var points = new[]
+        {
+            new BlindHoardPoint("a", 1, new Vector3(0f, 0f, 0f)),
+            new BlindHoardPoint("b", 1, new Vector3(2.4f, 0f, 0f)),
+            new BlindHoardPoint("c", 2, new Vector3(0.5f, 0f, 0f)),
+            new BlindHoardPoint("d", 1, new Vector3(10f, 0f, 0f)),
+        };
+        var groups = BlindHoardProbePlanner.Build(21, points, (_, _) => true);
+        Assert(groups.Count == 3, "Nearby same-room points within 2*(1.8-0.1)m must merge while different rooms stay separate.");
+        var merged = groups.Single(g => g.Points.Count == 2);
+        Assert(merged.Covers(merged.Position) && merged.Room == 1,
+            "The merged stand position must cover all member points within 1.8m.");
+
+        var unwalkable = BlindHoardProbePlanner.Build(21, points[..2], (_, _) => false);
+        Assert(unwalkable.Count == 2, "Non-walkable candidate stands must not merge.");
+    }
+
+    private static void TestFreeBlindSearchPolicy()
+    {
+        Assert(FreeExplorationPolicy.TryCreate(3, 21, 50, 1, false,
+                new FarmingTargets(true, true, true, false), false, false,
+                out var plan, out _, blindSearchRangeEnabled: true,
+                blindSearchStartFloor: 21, blindSearchEndFloor: 30, noBlindSearch: false) && plan != null,
+            "Eureka Orthos free exploration with blind-search range must succeed.");
+        Assert(FreeBlindSearchPolicy.AllowsBlind(plan, 25) && !FreeBlindSearchPolicy.AllowsBlind(plan, 35),
+            "Blind search must only run inside the configured floor range.");
+        Assert(!FreeBlindSearchPolicy.AllowsHoardTool(plan, 35, FloorInitPlanner.IntuitionPomanderSlotIndex, overflow: false) &&
+               FreeBlindSearchPolicy.AllowsHoardTool(plan, 35, FloorInitPlanner.IntuitionPomanderSlotIndex, overflow: true) &&
+               !FreeBlindSearchPolicy.AllowsHoardTool(plan, 35, FloorInitPlanner.SightPomanderSlotIndex, overflow: true),
+            "Outside range only Intuition overflow is permitted.");
+
+        var noBlind = plan! with { FreeRangeNoBlindSearch = true };
+        Assert(!FreeBlindSearchPolicy.AllowsBlind(noBlind, 25) &&
+               FreeBlindSearchPolicy.AllowsHoardTool(noBlind, 25, FloorInitPlanner.IntuitionPomanderSlotIndex, overflow: false),
+            "No-blind mode disables blind probes inside the range while keeping Intuition active.");
+    }
+
+    private static void TestBossApproachPreparation()
+    {
+        var prep = new BossApproachPreparation();
+        var t0 = new DateTime(2026, 12, 13, 10, 0, 0, DateTimeKind.Utc);
+        Assert(!prep.ShouldWait(t0, beforeCombat: true, itemPending: false, casting: false, animationLocked: true),
+            "Unrelated animation lock (e.g. auto-attack) without a pending item must not stall boss approach.");
+        Assert(prep.ShouldWait(t0, beforeCombat: true, itemPending: true, casting: false, animationLocked: false),
+            "A pending item must hold boss approach.");
+        Assert(prep.ShouldWait(t0.AddMilliseconds(500), beforeCombat: true, itemPending: false, casting: false, animationLocked: true),
+            "Post-item animation lock within 800ms must still wait.");
+        Assert(!prep.ShouldWait(t0.AddMilliseconds(800), beforeCombat: true, itemPending: false, casting: false, animationLocked: true),
+            "Post-item animation lock past 800ms must release so approach cannot stall.");
+        Assert(!prep.ShouldWait(t0.AddMilliseconds(100), beforeCombat: false, itemPending: true, casting: true, animationLocked: true),
+            "Entering combat must immediately clear preparation wait.");
+    }
+
+    private static void TestBundledOfflineDetailedMaps()
+    {
+        string configRoot = Path.Combine(Path.GetTempPath(), $"nft-offline-maps-{Guid.NewGuid():N}");
+        try
+        {
+            Directory.CreateDirectory(configRoot);
+            var options = new DetailedMapHostOptions(
+                catalogBaseUri: null,
+                contributesAnonymousEvidence: false,
+                deleteCatalogsWhenDisabled: false,
+                supportsControlledPtSurvey: false);
+            using var manager = new DetailedMapCatalogManager(configRoot, options);
+            Assert(!manager.HasOnlineCatalogService && manager.HasUsableDetailedMap && manager.IsOfflineDetailedMap,
+                "Bundled offline maps must load and verify cryptographically without an online catalog service.");
+
+            foreach (string key in new[]
+            {
+                DetailedMapScenarioCatalog.PilgrimsTraverse21To30.Key,
+                DetailedMapScenarioCatalog.PilgrimsTraverse31To40.Key
+            })
+            {
+                Assert(manager.TryAcquireRunSnapshot(true, key, out var snapshot, out var error) && error.Length == 0 &&
+                       snapshot.Policy == DetailedMapRuntimePolicy.DetailedMap && snapshot.Catalog != null,
+                    $"Bundled offline catalog for {key} must acquire cleanly.");
+                byte validFloor = key == DetailedMapScenarioCatalog.PilgrimsTraverse21To30.Key ? (byte)21 : (byte)31;
+                uint validTerritory = snapshot.Catalog!.TerritoryId;
+                Assert(DetailedMapUsagePolicy.Applies(snapshot.Catalog, 4, validTerritory, validFloor),
+                    $"Catalog {key} must apply to matching PT territory/floor.");
+                Assert(!DetailedMapUsagePolicy.Applies(snapshot.Catalog, 3, validTerritory, validFloor) &&
+                       !DetailedMapUsagePolicy.Applies(snapshot.Catalog, 4, validTerritory + 1, validFloor) &&
+                       !DetailedMapUsagePolicy.Applies(snapshot.Catalog, 4, validTerritory, 99),
+                    $"Catalog {key} must reject wrong dungeon, territory, or floor.");
+                manager.ReleaseRunSnapshot();
+            }
+
+            Assert(DetailedMapCatalogManager.PreferBundled("2026-12-09.2", "2026-12-09.1", true) &&
+                   !DetailedMapCatalogManager.PreferBundled("2026-12-09.1", "2026-12-09.2", true) &&
+                   DetailedMapCatalogManager.PreferBundled("2026-12-09.1", "2026-12-09.1", false),
+                "PreferBundled must pick newer releases or replace incomplete identical releases.");
+        }
+        finally
+        {
+            if (Directory.Exists(configRoot)) Directory.Delete(configRoot, recursive: true);
+        }
+    }
+
+    private static void TestAetherpoolExchangeAndRelicPolicies()
+    {
+        foreach (var (id, start, npc, item) in new (uint, int, uint, uint)[]
+        {
+            (1, 51, 1017338, 23165),
+            (2, 21, 1025848, 23166),
+            (3, 21, 1044503, 38943),
+            (4, 21, 1054944, 47098)
+        })
+        {
+            var dungeon = AetherpoolExchangePolicy.GetDungeon(id);
+            Assert(dungeon != null && dungeon.StartFloor == start && dungeon.NpcId == npc && dungeon.ItemId == item,
+                $"Unexpected grip exchange configuration for dungeon {id}.");
+            Assert(RelicFarmingPolicy.TryCreate(id, SaveUse.Create, start, 1, false,
+                    new FarmingTargets(false, true, true, false), out var plan, out var err) && err == "" && plan != null,
+                $"Relic farming plan must be valid for dungeon {id}.");
+        }
+
+        Assert(AetherpoolExchangePolicy.IsCraftConfirmation("制作正统聚魔柄") &&
+               AetherpoolExchangePolicy.IsCraftConfirmation("Synthesize an Orthos aetherpool grip.") &&
+               AetherpoolExchangePolicy.IsCraftConfirmation("「オルト魔器柄」の作成") &&
+               !AetherpoolExchangePolicy.IsCraftConfirmation("将聚魔柄带出迷宫"),
+            "Grip craft prompt matching must accept CHS/TC/EN/JA (including EO Synthesize) and reject forbidden prompts.");
+
+        Assert(AetherpoolExchangePolicy.ComputePlannedExchanges(55, 62, new(50, 4), 14) == 4 &&
+               AetherpoolExchangePolicy.ComputePlannedExchanges(49, 99, new(50, 4), 14) == 0 &&
+               AetherpoolExchangePolicy.ComputePlannedExchanges(50, 50, new(50, 4), 14) == 3,
+            "Planned grip exchanges must respect minimum of weapon/armor, threshold, reserve, and batch cap.");
+
+        var store = new AetherpoolStateStore();
+        var now = DateTime.UtcNow;
+        store.Observe(42, 3, 55, 60, AetherpoolSource.InDutyMemory, now);
+        Assert(store.TryGet(42, 3, now, out var r) && r.Weapon == 55 && r.Armor == 60,
+            "AetherpoolStateStore must track EO (dungeon 3) readings.");
+        Assert(store.RecordConfirmedCraft(42, 3, now.AddSeconds(1)) &&
+               store.TryGet(42, 3, now.AddSeconds(2), out var after) && after.Weapon == 45 && after.Armor == 50,
+            "Confirmed craft must deduct 10 from both weapon and armor.");
+
+        var frailtyReserve = new HohRelicFrailtyReserve();
+        Assert(!frailtyReserve.Observe(21, 1) && !frailtyReserve.Observe(21, 2) &&
+               frailtyReserve.Observe(22, 2) && !frailtyReserve.Observe(22, 1),
+            "HoH relic frailty reserve must save 1 for the F30 boss and spend the 2nd on the next floor.");
+
+        Assert(RelicFarmingPolicy.TryCreate(2, SaveUse.Create, 21, 1, false,
+                new FarmingTargets(false, true, true, false), out var hohRelic, out _) && hohRelic != null &&
+               HohRelicMagicitePolicy.ShouldSpendAtBoss(hohRelic, new(2, 30, true, true, true, false, 2)) &&
+               !HohRelicMagicitePolicy.ShouldSpendAtBoss(hohRelic, new(2, 29, false, true, true, false, 2)),
+            "HoH relic magicite boss spending must only trigger on F30 boss in combat.");
+    }
+
+    private static void TestFailureRecoveryAndExitPolicies()
+    {
+        Assert(FailedAttemptRecoveryPolicy.ShouldObserveFailure(new(true, true, false, true, true, false, false)) &&
+               !FailedAttemptRecoveryPolicy.ShouldObserveFailure(new(true, true, false, false, true, false, false)),
+            "Failure result fallback must require dead player and recognized native result.");
+
+        string fp = new string('A', 64);
+        var enterableSave = new SaveSlotSnapshot(0, false, 21, "21", "char", Enterable: true) { RowFingerprint = fp };
+        var emptySlot = new SaveSlotSnapshot(1, true, 0, "空");
+        Assert(FailedAttemptRecoveryPolicy.TryResolve([enterableSave, emptySlot], 0, 21, null, out var resolved, out _) &&
+               resolved == enterableSave,
+            "Failure save reconciliation must verify the owned slot.");
+
+        Assert(FarmingPlan.TryCreate(FarmingMode.DeepProgression, SaveUse.Create, 21, 1, false, false, true, true, false,
+                out var eoPlan, out _, dungeonId: 3) && eoPlan != null,
+            "EO floor 21 progression plan must succeed.");
+        var retryDecision = new FarmingSessionDecision(false, 21, true, true, "");
+        var preserved = FailedAttemptRecoveryPolicy.Reconcile(eoPlan! with { ContinueOnFailure = true }, retryDecision, enterableSave);
+        Assert(!preserved.DeleteOwnedSave && preserved.RecoverFailure && preserved.NextFloor == 21,
+            "An enterable failed save must be resumed without deletion.");
+        var wiped = FailedAttemptRecoveryPolicy.Reconcile(eoPlan! with { ContinueOnFailure = true }, retryDecision, enterableSave with { Enterable = false, FailedRun = true });
+        Assert(wiped.DeleteOwnedSave && wiped.RecoverFailure,
+            "An unenterable failed save must still be deleted before restart.");
+
+        Assert(ExitUiPolicy.Decide(new ExitFacts(false, false, true, false, false, ExitUiKind.Result) { ResultWindowPresent = true }, true) == ExitAction.LeaveResult,
+            "A lingering DeepDungeonResult window must be closed before completing exit.");
+        Assert(TerminalRewardExitPolicy.TryGetExitBaseId(1, 200, out _) &&
+               TerminalRewardExitPolicy.TryGetExitBaseId(2, 100, out _) &&
+               TerminalRewardExitPolicy.TryGetExitBaseId(3, 100, out _) &&
+               TerminalRewardExitPolicy.TryGetExitBaseId(4, 100, out _),
+            "TerminalRewardExitPolicy must recognize all four deep dungeon terminal floors including EO 100.");
+    }
+
+    private static void TestFreeExplorationExternalAndDualSave()
+    {
+        foreach (uint dungeon in new uint[] { 1, 2, 3, 4 })
+        {
+            int start = FreeExplorationPolicy.NewSaveStarts(dungeon).Last();
+            int end = start + 19;
+            Assert(FreeExplorationPolicy.TryCreate(dungeon, start, end, 2, false,
+                    new FarmingTargets(true, true, true, true), true, false, out var plan, out var err) &&
+                   err == "" && plan != null,
+                $"Free exploration must support dungeon {dungeon} ({start}-{end}).");
+
+            var dualPlan = TaskContinuationPolicy.WithRetention(plan!, keep: true);
+            Assert(TaskContinuationPolicy.Dual(dualPlan) && TaskContinuationPolicy.PreserveSave(dualPlan) &&
+                   !TaskContinuationPolicy.CanDeleteSave(dualPlan),
+                $"Dual-save mode must preserve saves for dungeon {dungeon}.");
+
+            string fp = new string('B', 64);
+            var existing = new SaveSlotSnapshot(0, false, start, $"{start}", "hero", Enterable: true) { RowFingerprint = fp };
+            var empty = new SaveSlotSnapshot(1, true, 0, "空", Enterable: true);
+            Assert(ExternalSavePolicy.TryValidate(existing, [existing, empty], dungeon, out var extErr) && extErr == "",
+                $"External save validation must succeed for dungeon {dungeon}.");
+
+            Assert(SecondSavePolicy.Decide(dualPlan, empty, out int nextStart) == SecondSaveAction.Create && nextStart == start,
+                "Empty second slot must create a new save.");
+            var wiped = existing with { Index = 1, Enterable = false, FailedRun = true };
+            Assert(SecondSavePolicy.Decide(dualPlan, wiped, out _) == SecondSaveAction.Rebuild,
+                "Wiped unenterable second slot must trigger rebuild.");
+            var completed = existing with { Index = 1, StartFloor = end + 1, CompletedRun = true, Enterable = false };
+            Assert(SecondSavePolicy.Decide(dualPlan, completed, out _) == SecondSaveAction.Complete,
+                "Already completed second slot must complete immediately.");
+        }
     }
 
     private static void Assert(bool condition, string message)

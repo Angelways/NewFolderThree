@@ -2,7 +2,7 @@ using DeepDungeon.Fsd.Core;
 
 namespace DeepDungeon.Fsd.Runtime;
 
-internal sealed class FarmingSession(FarmingPlan plan, int ownedSlot = -1, int? continuationSlot = null)
+internal sealed partial class FarmingSession(FarmingPlan plan, int ownedSlot = -1, int? continuationSlot = null)
 {
     public FarmingPlan Plan { get; private set; } = plan;
     public void SetContinueOnFailure(bool enabled) => Plan = Plan with { ContinueOnFailure = enabled };
@@ -15,6 +15,32 @@ internal sealed class FarmingSession(FarmingPlan plan, int ownedSlot = -1, int? 
     public int OwnedSlot { get; private set; } = ownedSlot;
     public int? SourceSlot => OwnedSlot >= 0 ? OwnedSlot : continuationSlot;
     public int Failures { get; private set; }
+    internal bool SecondSave { get; set; }
+    internal int? PendingSecondSlot { get; private set; }
+    internal int? RequiredEmptySlot { get; private set; }
+
+    internal void QueueSecondSave(int first)
+    {
+        if (first is < 0 or > 1 || SecondSave || !TaskContinuationPolicy.Dual(Plan))
+            throw new InvalidOperationException("無法確認第一個存檔。");
+        SecondSave = true;
+        PendingSecondSlot = 1 - first;
+        OwnedSlot = -1;
+        Source = new(maxFloor: Plan.MaxFloor);
+    }
+
+    internal void SelectSecondSave(SaveSlotSnapshot slot, int start, bool create)
+    {
+        if (PendingSecondSlot != slot.Index) throw new InvalidOperationException("另一存檔槽位已變更。");
+        NextFloor = start;
+        PendingSecondSlot = null;
+        if (create) RequiredEmptySlot = slot.Index;
+        else
+        {
+            OwnedSlot = slot.Index;
+            Source.PinCheckpoint(slot);
+        }
+    }
     public int Discoveries { get; private set; }
     public Func<SaveSlotSnapshot, string?>? PersistPause { get; set; }
     public Func<int, bool>? IsPausedSlotProtected { get; set; }
@@ -44,7 +70,9 @@ internal sealed class FarmingSession(FarmingPlan plan, int ownedSlot = -1, int? 
 
     public bool TrySetTargets(in FarmingTargets targets)
     {
-        if (!FarmingTargetPolicy.IsValid(Plan.Mode, targets)) return false;
+        if (Plan.RelicMaterial && !targets.Silver) return false;
+        if (!Plan.FreeExploration && !(Plan.ManagedContinuation && Plan.IsProgression && !targets.Hoard) &&
+            !FarmingTargetPolicy.IsValid(Plan.Mode, targets)) return false;
         BandedEnabled = targets.Hoard;
         OpenGold = targets.Gold;
         OpenSilver = targets.Silver;
@@ -95,6 +123,8 @@ internal sealed class PreparedSaveBinding
     public int? RequiredSlot { get; private set; }
     public int MaxFloor { get; private set; }
     public bool RequireCheckpointMatch { get; private set; }
+    internal int? FailedAttemptFloor { get; init; }
+    internal int? InspectSlot { get; init; }
     public string Description => Pinned is { } value ? $"存檔 {value.Index + 1}，起點 {value.StartFloor} 層" : "唯一存檔待讀取";
 
     public PreparedSaveBinding(bool reusable = false, int? expectedFloor = null, int? requiredSlot = null, int maxFloor = 100) =>
@@ -118,6 +148,20 @@ internal sealed class PreparedSaveBinding
 
     public bool Observe(IReadOnlyList<SaveSlotSnapshot> slots, out SaveSlotSnapshot source, out string error)
     {
+        if (InspectSlot is { } index)
+        {
+            error = "無法核對另一存檔槽位。";
+            if (!SecondSavePolicy.TryRead(slots, index, out source)) return false;
+            Pinned = source;
+            error = string.Empty;
+            return true;
+        }
+        if (FailedAttemptFloor is { } failedEntry)
+        {
+            if (!FailedAttemptRecoveryPolicy.TryResolve(slots, RequiredSlot ?? -1, failedEntry, Pinned, out source, out error)) return false;
+            Pinned = source;
+            return true;
+        }
         if (!PreparedSavePolicy.TryResolve(slots, Reusable ? Pinned : null, Reusable,
                 ExpectedFloor, out source, out error, RequiredSlot, MaxFloor)) return false;
         if (RequireCheckpointMatch && source != Pinned)

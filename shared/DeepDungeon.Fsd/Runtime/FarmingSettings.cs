@@ -2,7 +2,7 @@ using DeepDungeon.Fsd.Core;
 
 namespace DeepDungeon.Fsd.Runtime;
 
-public sealed class FarmingSettings
+public sealed partial class FarmingSettings
 {
     public uint DungeonId { get; set; } = 4;
     public int OrthosStartFloor { get; set; } = 1;
@@ -41,6 +41,8 @@ public sealed class FarmingSettings
     public FarmingPreferences GetPreferences(FsdSettings legacy, FarmingMode? modeOverride = null)
     {
         var mode = modeOverride ?? Mode;
+        if (RelicMaterial) return GetRelicMaterialPreferences();
+        if (FreeExploration && mode == FarmingMode.DeepProgression) return GetFreeExplorationPreferences();
         string key = mode switch
         {
             FarmingMode.Hoard => "Hoard:Create",
@@ -72,7 +74,7 @@ public sealed class FarmingSettings
     }
 }
 
-public sealed class FarmingPreferences
+public class FarmingPreferences
 {
     public bool ContinueOnFailure { get; set; }
     public bool? BandedEnabled { get; set; }
@@ -81,4 +83,8 @@ public sealed class FarmingPreferences
     public bool OpenBronze { get; set; }
     public int Cycles { get; set; } = 1;
     public bool Infinite { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool KeepSave { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public int SecondSaveStart { get; set; }
 }

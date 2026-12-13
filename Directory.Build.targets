@@ -1,0 +1,4 @@
+<Project>
+  <Import Project="$(MSBuildThisFileDirectory)LocalExtensions\LocalExtensions.targets"
+          Condition="Exists('$(MSBuildThisFileDirectory)LocalExtensions\LocalExtensions.targets')" />
+</Project>

@@ -404,7 +404,7 @@ namespace DeepDungeon.Fsd.Dalamud.GameState
                     if (text == null) return ReportSaveReadFailure(save, $"progress-{i}-not-text", out error);
                     var identity = new List<string>();
                     var row = new System.Text.StringBuilder();
-                    bool entryBlocked = false;
+                    bool entryBlocked = false, failedRun = false, completedRun = false;
                     for (int nodeIndex = 0; nodeIndex < renderer->UldManager.NodeListCount; nodeIndex++)
                     {
                         var node = renderer->UldManager.NodeList[nodeIndex];
@@ -417,6 +417,8 @@ namespace DeepDungeon.Fsd.Dalamud.GameState
                         if (SaveSlotUiPolicy.IsBlockingMessage(label, failedLabel, completedLabel))
                         {
                             entryBlocked = true;
+                            failedRun |= label == failedLabel;
+                            completedRun |= label == completedLabel;
                             continue;
                         }
                         if (label.Length > 0 && label.Any(char.IsLetter) && !label.Any(char.IsDigit)) identity.Add(label);
@@ -426,6 +428,8 @@ namespace DeepDungeon.Fsd.Dalamud.GameState
                         return ReportSaveReadFailure(save, parseError, out error);
                     result.Add(slot.Empty || row.Length == 0 ? slot : slot with
                     {
+                        FailedRun = failedRun,
+                        CompletedRun = completedRun,
                         RowFingerprint = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
                             System.Text.Encoding.UTF8.GetBytes(row.ToString())))
                     });

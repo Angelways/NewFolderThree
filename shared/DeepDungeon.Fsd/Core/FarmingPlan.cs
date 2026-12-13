@@ -4,11 +4,11 @@ public enum FarmingMode { Hoard, Aetherpool, HoardDiscovery, DeepProgression, No
 public enum SaveUse { Create, Prepared }
 
 /// <summary>Validated, immutable intent shared by UI, API and the runtime.</summary>
-public sealed record FarmingPlan(
+public sealed partial record FarmingPlan(
     FarmingMode Mode, SaveUse SaveUse, int StartFloor, int TargetCycles, bool Infinite,
     bool BandedEnabled, bool OpenGold, bool OpenSilver, bool OpenBronze)
 {
-    public string DisplayName => Mode switch
+    public string DisplayName => RelicMaterial ? "強化／聚魔柄" : FreeExploration ? "自由探索" : Mode switch
     {
         FarmingMode.Hoard => "挖寶藏",
         FarmingMode.Aetherpool => "強化／陶片",
@@ -28,11 +28,17 @@ public sealed record FarmingPlan(
     public bool RestartSummitAfterFailure { get; init; } = true;
     // In-place continuation adopts the current duty's save after the first clear.
     public bool ContinuesExistingProgress { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ExternalSave { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public ulong ExternalSaveCharacter { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public uint ExternalSaveJob { get; init; }
     public bool IsProgression => IsProgressionMode(Mode);
     public bool StopsForTerminalReview => IsProgression && StopAfterFloor == MaxFloor;
     public bool ReusesSave => Mode is FarmingMode.Aetherpool or FarmingMode.HoardDiscovery;
-    public bool ShowsDetailedMap => Mode == FarmingMode.Hoard && BandedEnabled;
-    public string CycleUnit => IsProgression ? "登頂次數" : Mode == FarmingMode.Hoard ? "挖寶輪數" : "採集輪數";
+    public bool ShowsDetailedMap => DetailedMapUsagePolicy.ScenarioKey(this) != null;
+    public string CycleUnit => RelicMaterial ? "刷強化輪數" : FreeExploration ? "完整層段輪數" : IsProgression ? "登頂次數" : Mode == FarmingMode.Hoard ? "挖寶輪數" : "採集輪數";
 
     public static bool IsProgressionMode(FarmingMode? mode) =>
         mode is FarmingMode.DeepProgression or FarmingMode.NormalSummit;
@@ -104,6 +110,10 @@ public static class FarmingTargetPolicy
 public readonly record struct SaveSlotSnapshot(int Index, bool Empty, int StartFloor, string Progress, string Identity = "", bool Enterable = true)
 {
     public string? RowFingerprint { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool FailedRun { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool CompletedRun { get; init; }
 }
 
 public static class SaveSlotUiPolicy

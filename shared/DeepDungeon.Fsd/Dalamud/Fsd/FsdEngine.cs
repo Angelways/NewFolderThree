@@ -34,6 +34,7 @@ namespace DeepDungeon.Fsd.Dalamud
         private readonly Action<DeepDungeonStateSnapshot>? _stateObserver;
         private readonly Func<float>? _movementSpeedProvider;
         private readonly NativeDeepDungeonLogMessageSource _logMessageSource;
+        private readonly AetherpoolTracker _aetherpoolTracker;
 
         private readonly AutoCameraController _camera = new();
         
@@ -123,6 +124,7 @@ namespace DeepDungeon.Fsd.Dalamud
             _stateObserver = stateObserver;
             _movementSpeedProvider = movementSpeedProvider;
             _logMessageSource = new NativeDeepDungeonLogMessageSource(Service.GameInteropProvider);
+            _aetherpoolTracker = new AetherpoolTracker(_logMessageSource);
         }
 
         internal DutyState? DutyState => _dutyState;
@@ -310,6 +312,7 @@ namespace DeepDungeon.Fsd.Dalamud
 
         public void Update(IFramework framework)
         {
+            _aetherpoolTracker.Update(_currentInDeepDungeon);
             if (_reconnecting)
             {
                 if (IsRunActive) return;
@@ -320,7 +323,7 @@ namespace DeepDungeon.Fsd.Dalamud
                 GetSelectedDetailedMapScenarioKey();
             _detailedMapCatalogManager.Update(
                 _configuration.UseDetailedMap &&
-                _detailedMapHostOptions.HasOnlineCatalogService,
+                _detailedMapCatalogManager.HasUsableDetailedMap,
                 selectedDetailedMapScenario,
                 _ddHost?.FsdActive == true);
 
@@ -354,6 +357,7 @@ namespace DeepDungeon.Fsd.Dalamud
                 Map.FloorMapSource.ActiveLive?.Observe();
             _stateObserver?.Invoke(_currentDeepDungeonState);
             // Tick the host to allow entry flows outside duty (FSD mode)
+            ValidateExternalSaveCharacter();
             _ddHost?.Update(framework);
             _camera.Update(_ddHost?.FsdActive == true,
                 _ddHost?.FloorController.CameraChestPosition, DateTime.UtcNow,
@@ -559,6 +563,7 @@ namespace DeepDungeon.Fsd.Dalamud
             
             try { _ddHost?.Dispose(); } catch { }
             _ddHost = null;
+            try { _aetherpoolTracker.Dispose(); } catch { }
             try { _logMessageSource.Dispose(); } catch { }
             StopBridgeLeaveDutySession();
             if (_bridgeDeleteSaveContext != null || _bridgeDeleteSaveFlow != null)

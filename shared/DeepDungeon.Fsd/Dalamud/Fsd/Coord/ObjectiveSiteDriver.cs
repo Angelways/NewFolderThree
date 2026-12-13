@@ -284,8 +284,12 @@ internal sealed class ObjectiveSiteDriver : IDisposable
             if (entry.PendingGoldOvercapSlotIndex is { } slot && _knowledge.GetPomanderStock(slot) < 3)
                 entry.PendingGoldOvercapSlotIndex = null;
             if (entry.PendingSilverOvercapStoneRowId.HasValue && SiteSearchBoundary.ReadStoneCount(dd) is >= 0 and < 3)
+            {
+                if (dd->DeepDungeonId == 4) fk.ChestLedger.PtSilverOvercap.ObserveSpace(entry.EntityId);
                 entry.PendingSilverOvercapStoneRowId = null;
-            bool blocked = (entry.PendingGoldOvercapSlotIndex.HasValue || entry.PendingSilverOvercapStoneRowId.HasValue) &&
+            }
+            bool blocked = fk.ChestLedger.PtSilverOvercap.IsAbandoned(entry.EntityId) ||
+                (entry.PendingGoldOvercapSlotIndex.HasValue || entry.PendingSilverOvercapStoneRowId.HasValue) &&
                 _canClearChestOvercap?.Invoke(entry) != true;
             if (blocked != entry.CapacityBlocked) { entry.CapacityBlocked = blocked; _routeDirty = true; }
         }
@@ -448,23 +452,29 @@ internal sealed class ObjectiveSiteDriver : IDisposable
         fk.ActiveHoardRate = rate;
         var observedSight = fk.ObservedSightPositions;
         var spawnRoom = fk.SpawnRoom >= 0 ? fk.SpawnRoom : playerRoom;
+        // A pinned snapshot can outlive its supported floorset. Never feed a
+        // catalog from another dungeon/territory/floor into the room planner.
+        var catalog = DetailedMapUsagePolicy.Applies(_map?.Catalog, fk.DungeonId,
+            Service.ClientState.TerritoryType, dd->Floor) ? _map!.Catalog : null;
+        if (!ReferenceEquals(_profileCatalog, catalog))
+            _modelFloor = null;
         // Shared floor-pooled profile — built ONCE per pinned
         // catalog+floor before completion/Sight filtering, cached on the
         // driver so the structural mapping runs once, not per frame.
         if (_profileFloor != dd->Floor ||
-            !ReferenceEquals(_profileCatalog, _map?.Catalog))
+            !ReferenceEquals(_profileCatalog, catalog))
         {
-            _floorProfile = _map?.Catalog != null
-                ? RoomSitePlanner.BuildFloorProfile(_map.Catalog, dd->Floor)
+            _floorProfile = catalog != null
+                ? RoomSitePlanner.BuildFloorProfile(catalog, dd->Floor)
                 : null;
             _profileFloor = dd->Floor;
-            _profileCatalog = _map?.Catalog;
+            _profileCatalog = catalog;
         }
         if (_modelFloor != fk || _modelSightCount != observedSight.Count ||
             _modelProbeCount != fk.CompletedProbeCount)
         {
             _model = RoomSitePlanner.BuildCandidateModel(
-                _map?.Catalog, _map?.HoardYield, dd->ActiveLayoutIndex,
+                catalog, catalog != null ? _map?.HoardYield : null, dd->ActiveLayoutIndex,
                 dd->Floor, spawnRoom, _rooms, observedSight,
                 (room, pos) => fk.GetProbeKey(room, pos), fk.IsProbeCompleted,
                 _floorProfile);
@@ -501,11 +511,12 @@ internal sealed class ObjectiveSiteDriver : IDisposable
         // ---- candidate pool: calibrated model OR the fixed fallback ----
         var candidates = new List<(int Room, string Key, Vector3 Pos, float P)>();
         var optionalProb = new Dictionary<string, double>();
-        var fact = FloorHoardProjection.ReadFact(fk, policy.SearchHoard, opportunity);
+        var fact = FloorHoardProjection.ReadFact(fk, policy.SearchHoard, opportunity,
+            policy.CanCollectRevealedHoard(fk.DungeonId, fk.HoardAcquired));
         bool searchUnknown = fact == HoardFact.Unknown && !fk.IntuitionUsePendingThisFloor;
         bool hasIntuition = fk.NativeIntuitionActive || fk.UsedIntuitionThisFloor;
         bool probeUnknownRooms = searchUnknown && hasIntuition;
-        bool blindSearch = searchUnknown && !hasIntuition;
+        bool blindSearch = searchUnknown && !hasIntuition && policy.AllowBlindHoardSearch;
         if (blindSearch)
         {
             if (useModelSelection)
@@ -534,11 +545,11 @@ internal sealed class ObjectiveSiteDriver : IDisposable
                     if (room == spawnRoom)
                         continue;
                     var added = false;
-                    if (_map?.Catalog != null &&
-                        _map.Catalog.TryGetRoom(dd->ActiveLayoutIndex, room, out var catRoom))
+                    if (catalog != null &&
+                        catalog.TryGetRoom(dd->ActiveLayoutIndex, room, out var catRoom))
                     {
                         var plan = DetailedMapRoomCandidatePlanner.BuildPriorityOrder(
-                            _map.Catalog, catRoom, dd->Floor, observedSight);
+                            catalog, catRoom, dd->Floor, observedSight);
                         if (!plan.UsePalantirFallback)
                         {
                             added = true;
@@ -598,7 +609,7 @@ internal sealed class ObjectiveSiteDriver : IDisposable
                 FloorChestKind.Silver => policy.OpenSilver,
                 _ => policy.OpenBronze
             };
-            if (!enabled || entry.Resolved || entry.CapacityBlocked) continue;
+            if (!enabled || entry.Resolved || entry.InteractionTimedOut || entry.CapacityBlocked) continue;
             if (entry.Kind == FloorChestKind.Silver && !_silverSafe ||
                 entry.SeenSequence == evidence.RefreshSequence && !entry.Object.IsTargetable)
             {
@@ -617,16 +628,24 @@ internal sealed class ObjectiveSiteDriver : IDisposable
         {
             var seen = fk.ObservedBandedChest;
             produced.Add(new ObjectiveSite(-2, ObjectiveSiteKind.BandedHoard, seen is { RoomIndex: >= 0 } chest ? chest.RoomIndex : exactRoom ?? playerRoom,
-                seen?.Position ?? exact ?? playerPos, 10f, 3f, ObjectiveSiteStatus.Open, Key: "banded-hoard"));
+                seen?.Position ?? exact ?? playerPos, 10f, 3f, ObjectiveSiteStatus.Open, Key: "banded-hoard")
+            { IncidentalHoard = !policy.SearchHoard });
         }
+
+        if (blindSearch)
+            BlindHoardWork.Merge(produced, fk, optionalProb, (room, position) =>
+                _navigationMap != null && _navigationMap.ContainsWorld(position) &&
+                _navigationMap.CanStand(position) &&
+                _anchors.Any(anchor => anchor.Room == room &&
+                    _navigationMap.CanTraverse(anchor.Pos, position)));
 
         // Work failures stay scoped to the observation that produced them —
         // excluded AFTER live/remembered/exact generation, BEFORE the
         // completion merge and admission/required counts; never recorded
         // as completed.
         bool blindCoverageGap = blindSearch &&
-            candidates.Any(candidate => _failedWorkKeys.ContainsKey(candidate.Key) &&
-                !fk.IsProbeCompleted(candidate.Key));
+            produced.Any(candidate => candidate.Kind == ObjectiveSiteKind.Candidate &&
+                _failedWorkKeys.ContainsKey(SiteKey(candidate)) && !fk.IsProbeCompleted(SiteKey(candidate)));
         ExcludeFailedWork(produced, playerPos, evidence);
 
         // Status merge: completion truth lives in knowledge, not in the
@@ -958,7 +977,8 @@ internal sealed class ObjectiveSiteDriver : IDisposable
         bool roomsExhausted = probeUnknownRooms && _anchors.Count != 0 &&
             _anchors.All(anchor => anchor.Room == spawnRoom ||
                 fk.IsIntelCompleted(anchor.Room, RoomIntelPurpose.IntuitionPosition));
-        bool exhausted = evidence.Available && (blindExhausted || roomsExhausted);
+        bool suppressedBlindSearch = searchUnknown && !hasIntuition && !policy.AllowBlindHoardSearch;
+        bool exhausted = evidence.Available && (blindExhausted || roomsExhausted || suppressedBlindSearch);
         bool unobserved = exhausted && (roomsExhausted || fk.CompletedProbeCount > 0);
         bool incompleteBlindSearch = blindCoverageGap && hoardWorkRemaining == 0;
         string? observationResult = unobserved ? "unobserved" : incompleteBlindSearch ? "incomplete" : null;
@@ -970,7 +990,8 @@ internal sealed class ObjectiveSiteDriver : IDisposable
             evidence.BandedChests.Count > 0 && evidence.BandedChests[0].IsTargetable,
             _failedWorkKeys.ContainsKey("banded-hoard"), hoardWorkRemaining > 0, fk.IntuitionUsePendingThisFloor, blindCoverageGap,
             exhausted);
-        bool hoardResolved = fk.HoardProjection.SearchStatus is HoardSearchStatus.Done or HoardSearchStatus.Exhausted;
+        bool hoardResolved = fk.HoardProjection.SearchStatus is HoardSearchStatus.Done or HoardSearchStatus.Exhausted ||
+            !policy.SearchHoard && fact == HoardFact.Revealed && _failedWorkKeys.ContainsKey("banded-hoard");
         fk.SearchObligationsResolved = hoardResolved;
 
         // Keep admitted chests on the route while combat runs alongside travel.
@@ -1290,7 +1311,7 @@ internal sealed class ObjectiveSiteDriver : IDisposable
                 }
             }
             else if (site.Kind == ObjectiveSiteKind.Candidate)
-                fk.MarkProbeCompleted(token.Key);
+                BlindHoardWork.Complete(fk, token, site);
             else if (TryIntelPurpose(token.Key, out var purpose, out var room))
                 fk.MarkIntelCompleted(room, purpose);
             // Hoard acquisition itself is the native count delta —

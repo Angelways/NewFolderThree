@@ -123,6 +123,7 @@ namespace DeepDungeon.Fsd.Dalamud.Runtime
 			// Create first scenario instance
 				_attachedScenario = _scenarioFactory();
 				_attachedScenario.Initialize(_context);
+				LocalRunOptions.Apply(_context);
 
 				Service.Log.Info($"[RunHost] FSD started: {_attachedScenario.Name} (loops={(_multiLoopDriver!.InfiniteLoop ? "∞" : _multiLoopDriver.TargetLoops)})");
 			}
@@ -219,6 +220,9 @@ namespace DeepDungeon.Fsd.Dalamud.Runtime
 		public void Update(IFramework framework)
 		{
 			if (!_isFsdMode)
+				return;
+
+			if (_attachedScenario is Scenarios.FarmingScenario failureScenario && failureScenario.TryHandleFailureResult())
 				return;
 
 			if (_context is { Duty.StateReadFailed: true } context)
@@ -465,6 +469,7 @@ namespace DeepDungeon.Fsd.Dalamud.Runtime
             _exit.Initialize(_context);
             _attachedScenario = _scenarioFactory!.Invoke();
             _attachedScenario.Initialize(_context);
+            LocalRunOptions.Apply(_context);
         }
 
 	private void MarkPlayerDeathFatalIfObserved()
@@ -526,6 +531,11 @@ namespace DeepDungeon.Fsd.Dalamud.Runtime
         }
         public void SetCycleTargets(int cycles, bool infinite)
         {
+            if (_context?.FarmingPlan is { } plan && TaskContinuationPolicy.PreserveSave(plan))
+            {
+                cycles = TaskContinuationPolicy.Dual(plan) ? 2 : 1;
+                infinite = false;
+            }
             _multiLoopDriver?.SetTargets(cycles, infinite);
         }
 		public int CompletedLoops => _multiLoopDriver?.CompletedLoops ?? 0;

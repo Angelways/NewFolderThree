@@ -221,7 +221,7 @@ internal partial class FsdEngine
         session.RestoreCheckpoint(checkpoint.Slot, checkpoint.Failures, checkpoint.Character,
             () => ConfirmProgressionResume(checkpoint, path),
             reason => InvalidateProgressionSource(checkpoint, path, reason));
-        if (!TryStartOutsideDutyFsd(() => new FarmingScenario(session), checkpoint.Plan.TargetCycles,
+        if (!TryStartOutsideDutyFsd(() => CreateLocalFarmingScenario(session), checkpoint.Plan.TargetCycles,
                 checkpoint.Plan.Infinite, null, out string error, completedLoops: checkpoint.CompletedCycles,
                 useDetailedMap: false))
             return error;

@@ -82,11 +82,6 @@ internal partial class FsdEngine
             error = HostDeniedFsdStartError;
             return false;
         }
-        if (Service.LocalPlayer?.ClassJob.RowId is not (23 or 31 or 38))
-        {
-            error = "死宮／天宮死靈術士（成就）模式僅支援機工士、吟遊詩人、舞者。";
-            return false;
-        }
         if (_ddHost?.FsdActive == true)
         {
             error = "FSD 已在運作中，不能重複接續。";
@@ -112,6 +107,11 @@ internal partial class FsdEngine
         if (!CurrentDutyContinuationPolicy.TryCreate(duty.DungeonId, duty.Floor,
                 out var continuation, out error))
             return false;
+        if (continuation.DungeonId is 1 or 2 && Service.LocalPlayer?.ClassJob.RowId is not (23 or 31 or 38))
+        {
+            error = "死宮／天宮死靈術士（成就）模式僅支援機工士、吟遊詩人、舞者。";
+            return false;
+        }
         if (continuation.RequiresSaveSlot && sourceSlot is not (0 or 1))
         {
             error = "請確認本組入場使用的原存檔槽位。";
@@ -149,7 +149,7 @@ internal partial class FsdEngine
                         firstScenario = false;
                         return new FarmingScenario(session, continuation);
                     }
-                    return new FarmingScenario(session);
+                    return CreateLocalFarmingScenario(session);
                 },
                 targetLoops: 1, infinite: false, detailedMapRunSnapshot: detailedMapSnapshot);
         }

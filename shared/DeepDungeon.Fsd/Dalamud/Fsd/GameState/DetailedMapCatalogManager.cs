@@ -82,7 +82,7 @@ internal readonly record struct DetailedMapCatalogStatusSnapshot(
     bool RetryAvailable,
     string Message);
 
-internal sealed class DetailedMapCatalogManager : IDisposable
+internal sealed partial class DetailedMapCatalogManager : IDisposable
 {
     private const string CatalogDirectoryName = "DetailedMapCatalogs";
     private const string InstalledPointerFileName = "installed.json";
@@ -127,7 +127,8 @@ internal sealed class DetailedMapCatalogManager : IDisposable
     internal DetailedMapCatalogManager(
         string pluginConfigDirectory,
         DetailedMapHostOptions hostOptions,
-        HttpMessageHandler? httpMessageHandler = null)
+        HttpMessageHandler? httpMessageHandler = null,
+        string? bundledCatalogRoot = null)
     {
         Active = this;
         ArgumentException.ThrowIfNullOrWhiteSpace(pluginConfigDirectory);
@@ -135,6 +136,9 @@ internal sealed class DetailedMapCatalogManager : IDisposable
 
         string configRoot = Path.GetFullPath(pluginConfigDirectory);
         _catalogConfigRoot = configRoot;
+        _bundledCatalogRoot = bundledCatalogRoot ?? ResolveBundledCatalogRoot(
+            Service.PluginInterface?.AssemblyLocation.FullName,
+            typeof(DetailedMapCatalogManager).Assembly.Location, AppContext.BaseDirectory);
         _loadedScenarioKey = DetailedMapEvidenceContract.PilgrimsTraverse21To30ScenarioKey;
         _catalogRoot = GetScenarioRoot(_loadedScenarioKey);
         string expectedPrefix =
@@ -197,6 +201,9 @@ internal sealed class DetailedMapCatalogManager : IDisposable
     internal string? ActiveRunReleaseId => _activeRun?.ReleaseId;
     internal DetailedMapRunSnapshot? ActiveRunSnapshot => _activeRun;
 
+    internal string? ResolveScenarioKey(string? selectedScenarioKey) =>
+        _activeRun == null ? selectedScenarioKey : _activeRun.ScenarioKey;
+
     /// <summary>The live instance — the catalog is terrain-level data,
     /// always current, readable with or without a run. Mid-run release
     /// swaps are deliberately allowed (daily update cadence).</summary>
@@ -227,11 +234,11 @@ internal sealed class DetailedMapCatalogManager : IDisposable
     {
         ThrowIfDisposed();
 
-        EnsureScenarioLoaded(selectedScenarioKey);
-
         if (_activeRun != null && !runActive)
             ReleaseRunSnapshot();
 
+        selectedScenarioKey = ResolveScenarioKey(selectedScenarioKey);
+        EnsureScenarioLoaded(selectedScenarioKey);
         CompleteCatalogCheck(enabled, selectedScenarioKey);
 
         if (!enabled)
@@ -286,15 +293,15 @@ internal sealed class DetailedMapCatalogManager : IDisposable
         out string error)
     {
         ThrowIfDisposed();
-        EnsureScenarioLoaded(scenarioKey);
-        CompleteCatalogCheck(useDetailedMap, scenarioKey);
-
         if (_activeRun != null)
         {
             snapshot = null!;
             error = "A detailed-map run snapshot is already active.";
             return false;
         }
+
+        EnsureScenarioLoaded(scenarioKey);
+        CompleteCatalogCheck(useDetailedMap, scenarioKey);
 
         if (!useDetailedMap || !IsSupportedScenario(scenarioKey))
         {
@@ -307,7 +314,7 @@ internal sealed class DetailedMapCatalogManager : IDisposable
             return true;
         }
 
-        if (_catalogBaseUri == null)
+        if (_catalogBaseUri == null && _currentCatalog == null)
         {
             snapshot = null!;
             error = DetailedMapHostOptions.NoOnlineCatalogServiceMessage;
@@ -349,10 +356,15 @@ internal sealed class DetailedMapCatalogManager : IDisposable
         bool enabled,
         string? selectedScenarioKey)
     {
+        selectedScenarioKey = ResolveScenarioKey(selectedScenarioKey);
         EnsureScenarioLoaded(selectedScenarioKey);
         bool supported = IsSupportedScenario(selectedScenarioKey);
         string message;
-        if (_catalogBaseUri == null)
+        if (IsOfflineDetailedMap)
+        {
+            message = $"離線詳細地圖 {_currentCatalog!.ReleaseId} 已就緒；資料隨本地插件包更新，不會連線同步。";
+        }
+        else if (_catalogBaseUri == null)
         {
             message = DetailedMapHostOptions.NoOnlineCatalogServiceMessage;
         }
@@ -789,14 +801,17 @@ internal sealed class DetailedMapCatalogManager : IDisposable
             _catalogRoot,
             InstalledPointerFileName);
         if (!File.Exists(pointerPath))
+        {
+            LoadBundledCatalogIfPreferred();
             return;
+        }
 
         try
         {
             DetailedMapCatalogLatest latest =
                 DetailedMapCatalogContract.ParseLatest(
                     File.ReadAllBytes(pointerPath));
-            ValidateLatestPaths(latest, latest.ScenarioKey);
+            ValidateLatestPaths(latest, _loadedScenarioKey);
             string releaseDirectory = GetReleaseDirectory(latest);
             byte[] catalogBytes = File.ReadAllBytes(
                 Path.Combine(
@@ -810,7 +825,7 @@ internal sealed class DetailedMapCatalogManager : IDisposable
                 latest,
                 catalogBytes,
                 signatureBytes,
-                latest.ScenarioKey);
+                _loadedScenarioKey);
             if (catalog.HoardYieldSha256 != null)
             {
                 try
@@ -855,6 +870,7 @@ internal sealed class DetailedMapCatalogManager : IDisposable
             Service.Log.Error(
                 $"[DetailedMapCatalog] Local catalog is invalid: {error}");
         }
+        LoadBundledCatalogIfPreferred();
     }
 
     private static DetailedMapCatalog ValidateDownloadedCatalog(

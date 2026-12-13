@@ -14,20 +14,26 @@ internal readonly record struct FloorWorkPolicy(
     bool HarvestChests,
     bool OpenGold,
     bool OpenSilver,
-    bool OpenBronze);
+    bool OpenBronze)
+{
+    internal bool AllowBlindHoardSearch { get; init; } = true;
+
+    internal bool CanCollectRevealedHoard(uint dungeon, bool alreadyAcquired) =>
+        dungeon is 1 or 2 or 3 or 4 && !DiscoveryOnly && !alreadyAcquired;
+}
 
 internal static class FloorWorkPolicyBuilder
 {
-    internal static FloorWorkPolicy Build(FarmingPlan? plan, RunOptions options)
+    internal static FloorWorkPolicy Build(FarmingPlan? plan, RunOptions options, int floor = 0)
     {
         var mode = plan?.Mode ?? FarmingMode.Hoard;
         var harvest = mode == FarmingMode.Aetherpool || options.HarvestChestsRequired;
         var discoveryOnly = mode == FarmingMode.HoardDiscovery || options.DiscoveryOnly;
         // Hoard/null-normal-with-Banded: eligible hoard search. Deep
-        // progression climbs; aetherpool harvests. Discovery SEARCHES for
-        // the coffer — only its opening stays off.
+        // progression climbs (except FreeExploration); aetherpool harvests.
+        // Discovery SEARCHES for the coffer — only its opening stays off.
         var searchHoard = options.BandedEnabled && !harvest &&
-            !FarmingPlan.IsProgressionMode(mode);
+            (!FarmingPlan.IsProgressionMode(mode) || plan?.FreeExploration == true);
         // Progression opens configured chests along the route. Missing
         // pomanders do not create room visits or mandatory chest detours.
         var openGold = !discoveryOnly && options.OpenGold;
@@ -35,6 +41,7 @@ internal static class FloorWorkPolicyBuilder
         var openBronze = !discoveryOnly && options.OpenBronze;
         return new FloorWorkPolicy(
             searchHoard, discoveryOnly, harvest,
-            openGold, openSilver, openBronze);
+            openGold, openSilver, openBronze)
+        { AllowBlindHoardSearch = FreeBlindSearchPolicy.AllowsBlind(plan, floor) };
     }
 }

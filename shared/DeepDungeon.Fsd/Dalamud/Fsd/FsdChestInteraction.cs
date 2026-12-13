@@ -68,6 +68,15 @@ namespace DeepDungeon.Fsd.Dalamud
         internal NavigationRange Range => new(Math.Clamp(configuration.NecromancerChestInteractDistance, 0.5f, 2f));
         internal static bool SilverSafe => Service.LocalPlayer is { } player && player.CurrentHp >= player.MaxHp * 0.85;
 
+        internal static bool IsAllowedChest(FloorChestKind? kind, RunOptions opts) => !opts.DiscoveryOnly && kind switch
+        {
+            FloorChestKind.Bronze => opts.OpenBronze,
+            FloorChestKind.Silver => opts.OpenSilver,
+            FloorChestKind.Gold => opts.OpenGold,
+            null => true,
+            _ => false
+        };
+
         // A candidate stand has no active camera. The native interaction checks
         // visibility from the actual camera once the player is in range.
         internal NavigationRegionGoal Region { get; } = new(
@@ -84,23 +93,19 @@ namespace DeepDungeon.Fsd.Dalamud
 
         internal unsafe bool TryDispatch(FloorObjectEvidence target, FloorChestKind? kind, DateTime now, ref DateTime lastDispatch)
         {
-            bool aggressive = configuration.AggressiveChestInteraction;
+            var opts = options.Current;
+            bool aggressive = opts.LocalAggressiveChestInteraction ?? configuration.AggressiveChestInteraction;
             bool ready = now - lastDispatch >= InteractionTiming.GetRetryInterval(aggressive);
             if (!ready && (_pending is not { } pending ||
                 pending.LocalBlock == 0 && messages?.LastInteractionBlock.At < pending.At)) return false;
             if (!DeepDungeonHelper.IsInDeepDungeon() || Service.Condition[ConditionFlag.BetweenAreas] ||
                 Service.Condition[ConditionFlag.BetweenAreas51] || (!aggressive && Service.Condition[ConditionFlag.Casting]) ||
                 Service.LocalPlayer is not { IsDead: false } player) return false;
-            var opts = options.Current;
-            bool allowed = kind switch
-            {
-                FloorChestKind.Bronze => opts.OpenBronze,
-                FloorChestKind.Silver => opts.OpenSilver && SilverSafe,
-                FloorChestKind.Gold => opts.OpenGold,
-                _ => opts.BandedEnabled
-            };
+            bool allowed = IsAllowedChest(kind, opts) &&
+                (kind != FloorChestKind.Silver || SilverSafe);
             var obj = Service.GameObjects[target.ObjectIndex];
-            if (!allowed || obj is not { IsTargetable: true } || obj.GameObjectId != target.GameObjectId ||
+            if (!allowed || obj is not { IsTargetable: true } || (kind == null && !IsBanded(obj)) ||
+                obj.GameObjectId != target.GameObjectId ||
                 obj.EntityId != target.EntityId || obj.BaseId != target.BaseId ||
                 !Range.Contains(player.Position, obj.Position)) return false;
             var origin = player.Position;

@@ -18,6 +18,7 @@ internal sealed class ChestEntry(uint entityId, FloorChestKind kind)
     internal uint? PendingGoldOvercapSlotIndex;
     internal uint? PendingSilverOvercapStoneRowId;
     internal bool CapacityBlocked;
+    internal bool InteractionTimedOut;
     internal DateTime LastDispatch;
 }
 
@@ -26,6 +27,7 @@ internal readonly record struct LastDispatchedChestInteraction(FloorChestKind Ki
 internal sealed class FloorChestLedger
 {
     internal readonly Dictionary<uint, ChestEntry> Entries = new();
+    internal readonly DeepDungeon.Fsd.Core.PtSilverChestOvercap PtSilverOvercap = new();
     internal static readonly TimeSpan ReplyWindow = TimeSpan.FromSeconds(1);
     internal LastDispatchedChestInteraction? LastDispatch;
     internal long Sequence { get; private set; }

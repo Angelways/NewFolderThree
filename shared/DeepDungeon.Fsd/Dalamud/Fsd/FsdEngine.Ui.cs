@@ -298,7 +298,7 @@ namespace DeepDungeon.Fsd.Dalamud
 				UiHelpers.DrawGrayTipText("Full Self-Delving (Supervised) in Deep Dungeons");
 				ImGui.Indent();
                 bool hostAssistActive = _ddHost?.AssistModeActive == true;
-                DrawFarmingSelection(hostAssistActive || ProgressionPauseLocked);
+                DrawFarmingSelection(hostAssistActive || _ddHost?.FsdActive == true || ProgressionPauseLocked);
                 var liveMaps = Map.FloorMapSource.Live;
                 if (liveMaps != null)
                 {
@@ -314,7 +314,7 @@ namespace DeepDungeon.Fsd.Dalamud
                     ImGui.EndDisabled();
                 }
 
-				DrawDetailedMapSettings(hostAssistActive);
+				DrawDetailedMapSettings(_ddHost?.FsdActive == true);
 
 				// ===== Controls (moved under scenario selection) =====
 				{
@@ -455,9 +455,9 @@ namespace DeepDungeon.Fsd.Dalamud
 				return;
 
 			string? scenarioKey =
-				DetailedMapCatalogManager.GetScenarioKey(_fsfScenarioIndex);
+				_detailedMapCatalogManager.ResolveScenarioKey(GetSelectedDetailedMapScenarioKey());
 			bool supported = scenarioKey != null;
-			bool serviceConfigured = _detailedMapHostOptions.HasOnlineCatalogService;
+			bool serviceConfigured = _detailedMapCatalogManager.HasUsableDetailedMap;
 			bool enabled = supported && serviceConfigured && _configuration.UseDetailedMap;
 			DetailedMapCatalogStatusSnapshot? status =
 				supported && serviceConfigured && _configuration.UseDetailedMap
@@ -522,6 +522,8 @@ namespace DeepDungeon.Fsd.Dalamud
 				return;
 
 			DetailedMapCatalogStatusSnapshot detailedMapStatus = status!.Value;
+			if (_detailedMapCatalogManager.IsOfflineDetailedMap)
+				ImGui.TextWrapped("離線詳細地圖：優先使用較新的有效本地資料；隨插件包更新，無線上同步。");
 			ImGui.TextDisabled(
 				detailedMapStatus.ReleaseId == null
 					? "資料版本: 不可用"

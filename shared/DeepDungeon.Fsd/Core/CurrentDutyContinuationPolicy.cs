@@ -22,12 +22,12 @@ public static class CurrentDutyContinuationPolicy
         int maxFloor = dungeonId switch
         {
             1 => 200,
-            2 => 100,
+            2 or 3 => 100,
             _ => 0
         };
         if (maxFloor == 0)
         {
-            error = "目前只支援死者宮殿與天之宮殿的現場接續。";
+            error = "目前只支援死者宮殿、天之御柱與正統優雷卡的現場接續。";
             return false;
         }
         if (currentFloor < 1 || currentFloor > maxFloor)

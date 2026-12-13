@@ -13,7 +13,7 @@ using MasterPlayer.MechanicRuntime;
 namespace DeepDungeon.Fsd.Dalamud.Runtime.Floor;
 
 /// <summary>Owns one floor's boss navigation, combat buffs and diagnostic cadence.</summary>
-internal sealed class FloorBossController : IDisposable
+internal sealed partial class FloorBossController : IDisposable
 {
     private const float BossNavigationArrivalTolerance = 3f;
     private const uint SteelStatusId = 1100;
@@ -24,7 +24,6 @@ internal sealed class FloorBossController : IDisposable
     private readonly NavigationHelper _navHelper;
     private readonly PomanderManager _pomanderManager;
     private readonly FloorItemExecutor _items;
-    private readonly DirectMovementController _preparationHold = new("boss preparation");
     private bool _preparing;
     // These helpers retain their run lifetime; this floor owner does not dispose or recreate them.
     private readonly Func<string, FloorObjectiveKind, bool> _requireMovementPermission;
@@ -84,8 +83,7 @@ internal sealed class FloorBossController : IDisposable
 
     public void Dispose()
     {
-        try { SuspendMovement(); }
-        finally { _preparationHold.Dispose(); }
+        SuspendMovement();
     }
 
     private void StopMovement()
@@ -103,7 +101,7 @@ internal sealed class FloorBossController : IDisposable
         finally
         {
             _preparing = false;
-            _preparationHold.SuppressInput = false;
+            _localPreparation.Reset();
         }
     }
 
@@ -181,14 +179,13 @@ internal sealed class FloorBossController : IDisposable
         var actions = FFXIVClientStructs.FFXIV.Client.Game.ActionManager.Instance();
         bool beforeCombat = !_ctx.Duty.PassageOpen && !Service.Condition[ConditionFlag.InCombat] &&
             Service.LocalPlayer is { IsDead: false };
-        bool needed = beforeCombat && (_items.Session.Pending != null ||
-            Service.LocalPlayer?.IsCasting == true || Service.Condition[ConditionFlag.Casting] ||
-            actions != null && actions->AnimationLock > 0 ||
-            TryMaintainBossBuffs(dd));
+        bool needed = NeedsLocalBossPreparation(dd, beforeCombat,
+            Service.LocalPlayer?.IsCasting == true || Service.Condition[ConditionFlag.Casting],
+            actions != null && actions->AnimationLock > 0);
         if (_preparing != needed)
         {
             _preparing = needed;
-            _preparationHold.SuppressInput = needed;
+            // Stop automatic approach while preparing; retain the player's manual input.
             _recordReplayEvent("boss-preparation", new { floor = _floor, waiting = needed });
         }
         if (!needed) return false;
@@ -362,6 +359,7 @@ internal sealed class FloorBossController : IDisposable
         if (dd->DeepDungeonId == 4 && CombatBuffUsable(FloorInitPlanner.HastePomanderSlotIndex) &&
             FarmingItemPolicy.NeedsBossRefresh(FloorItemExecutor.LocalStatusRemaining(PtHasteStatusId)) &&
             _items.TryUsePomander(FloorInitPlanner.HastePomanderSlotIndex, dd, "boss haste refresh")) return true;
+        if (TryUseLocalRelicBossFrailty(dd)) return true;
         // The PT incense grants Tranquil Moonlight for this floor.
         return dd->DeepDungeonId == 4 &&
             ItemPolicy.AllowsBossSerenity(_items.GetStoneCountAvailableForFloorUse(3), _ctx.Duty.IsBossFloor,

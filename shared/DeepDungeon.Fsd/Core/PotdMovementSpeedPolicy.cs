@@ -4,16 +4,20 @@ public static class PotdMovementSpeedPolicy
 {
     public const uint PalaceOfTheDeadDungeonId = 1;
     public const uint HeavenOnHighDungeonId = 2;
+    public const uint EurekaOrthosDungeonId = 3;
     public const int PalaceOfTheDeadMaximumFloor = 200;
     public const int HeavenOnHighMaximumFloor = 100;
+    public const int EurekaOrthosMaximumFloor = 100;
 
     public static bool IsEligibleFloor(uint dungeonId, int floor) =>
-        floor >= 1 && floor <= MaximumFloor(dungeonId) && floor % 10 != 0;
+        floor >= 1 && floor <= MaximumFloor(dungeonId) && floor % 10 != 0 &&
+        !(dungeonId == EurekaOrthosDungeonId && floor == 99);
 
     public static int MaximumFloor(uint dungeonId) => dungeonId switch
     {
         PalaceOfTheDeadDungeonId => PalaceOfTheDeadMaximumFloor,
         HeavenOnHighDungeonId => HeavenOnHighMaximumFloor,
+        EurekaOrthosDungeonId => EurekaOrthosMaximumFloor,
         _ => 0
     };
 
