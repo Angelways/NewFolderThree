@@ -8,7 +8,7 @@ namespace DeepDungeon.Fsd.Dalamud.Runtime.Floor;
 
 internal sealed partial class FloorExplorationController
 {
-    private bool UsesProgressionItemPolicy => _ctx.FarmingPlan?.Mode == FarmingMode.DeepProgression;
+    private bool UsesProgressionItemPolicy => _ctx.FarmingPlan?.IsProgression == true;
     private DateTime _nextProgressionItemCheck;
     private bool _needsPullProtection;
     private long _pullStatusSample = -1;

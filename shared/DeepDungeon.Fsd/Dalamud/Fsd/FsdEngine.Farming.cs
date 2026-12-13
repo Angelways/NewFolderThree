@@ -25,7 +25,6 @@ internal partial class FsdEngine
         ["挖寶藏", "強化／聚魔柄", "寶藏發現成就", "死靈術士（成就）", "普通登頂", "自由探索"];
     private static readonly string[] ProgressionModeLabels = ["死靈術士（成就）", "普通登頂", "強化／聚魔柄", "自由探索"];
     private static readonly string[] HoardFloorsetLabels = ["21–30 層", "31–40 層"];
-    private static readonly string[] OrthosStartLabels = ["第 1 層", "第 21 層"];
     private static readonly string[] FarmingDungeonLabels = ["朝聖交錯路", "死者宮殿", "天之御柱", "正統優雷卡 beta"];
     private static readonly string[] FullSaveDeletionSlotLabels = ["第 1 槽", "第 2 槽"];
 
@@ -136,15 +135,6 @@ internal partial class FsdEngine
             {
                 _fsfScenarioIndex = floor;
                 _configuration.NecromancerFsdScenarioIndex = floor;
-                _configuration.Save();
-            }
-        }
-        else if (settings.DungeonId == 3 && effectiveMode == FarmingMode.DeepProgression && !_useExternalSave)
-        {
-            int start = settings.OrthosStartFloor == 21 ? 1 : 0;
-            if (ImGui.Combo("新存檔起始層##eoStart", ref start, OrthosStartLabels, OrthosStartLabels.Length))
-            {
-                settings.OrthosStartFloor = start == 0 ? 1 : 21;
                 _configuration.Save();
             }
         }
@@ -408,7 +398,7 @@ internal partial class FsdEngine
         bool prepared = effectiveMode is FarmingMode.Aetherpool or FarmingMode.HoardDiscovery;
         int startFloor = effectiveMode switch
         {
-            FarmingMode.DeepProgression => dungeonId == 3 ? settings.OrthosStartFloor : 1,
+            FarmingMode.DeepProgression => 1,
             FarmingMode.NormalSummit => FarmingPlan.SummitStartFloor(dungeonId),
             _ => _fsfScenarioIndex == 0 ? 21 : 31
         };

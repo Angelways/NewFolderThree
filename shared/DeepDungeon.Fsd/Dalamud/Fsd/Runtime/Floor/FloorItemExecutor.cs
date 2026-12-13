@@ -94,7 +94,7 @@ internal sealed class FloorItemExecutor : IDisposable
 
     internal unsafe OrthosDemiclones AvailableDemiclones(InstanceContentDeepDungeon* dd)
     {
-        if (dd->DeepDungeonId != 3 || _ctx.FarmingPlan?.Mode != FarmingMode.DeepProgression ||
+        if (dd->DeepDungeonId != 3 || _ctx.FarmingPlan?.IsProgression != true ||
             !DeepDungeonFloorItemUsePolicy.CanUseStones(3, dd->DeepDungeonBanId) ||
             _ctx.Knowledge.Floor is not { } floor || floor.WasStoneUseConfirmed(OrthosDemiclones.Healer) ||
             floor.WasStoneUseConfirmed(OrthosDemiclones.Caster) || floor.WasStoneUseConfirmed(OrthosDemiclones.Knight))

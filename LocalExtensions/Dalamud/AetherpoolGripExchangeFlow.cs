@@ -7,6 +7,7 @@ using DeepDungeon.Fsd.Dalamud.Runtime.Navigation;
 using DeepDungeon.Fsd.Runtime;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Component.GUI;
+using Gameplay.Dalamud.Movement;
 using global::Dalamud.Plugin.Services;
 using global::Dalamud.Game.ClientState.Conditions;
 
@@ -18,6 +19,11 @@ internal sealed class AetherpoolGripExchangeFlow : IDisposable
     private readonly AetherpoolTracker _tracker;
     private readonly int _target;
     private readonly GripCraftReceipt _receipt = new();
+    private readonly DirectMovementController _directWalk = new("grip exchange walk")
+    {
+        Precision = 0.05f,
+        ClampFinalStep = true
+    };
     private RunContext? _ctx;
     private NavigationHelper? _navigation;
     private ulong _character;
@@ -55,6 +61,7 @@ internal sealed class AetherpoolGripExchangeFlow : IDisposable
         if (identity == GripCharacterStatus.Waiting)
         {
             _navigation?.Cancel();
+            if (_directWalk.Enabled) _directWalk.Release();
             return false;
         }
         if (identity == GripCharacterStatus.Changed) return Fail("角色不符或啟動角色未確認。");
@@ -83,6 +90,7 @@ internal sealed class AetherpoolGripExchangeFlow : IDisposable
         if (ui != "none")
         {
             _navigation?.Cancel();
+            if (_directWalk.Enabled) _directWalk.Release();
             _noUiSince = default;
             if (!_interacted) return Fail("發現不屬於本次 NPC 互動的對話，請先關閉。");
             if (Service.TargetManager.Target is { } target && target.BaseId != _dungeon.NpcId)
@@ -138,6 +146,7 @@ internal sealed class AetherpoolGripExchangeFlow : IDisposable
                 Service.Condition[ConditionFlag.OccupiedInQuestEvent] || Service.Condition[ConditionFlag.OccupiedInEvent]) return false;
             _done = true;
             _navigation?.Cancel();
+            if (_directWalk.Enabled) _directWalk.Release();
             ctx.StatusLine = $"已製作 {CraftedCount} 個{_dungeon.GripName}。";
             return true;
         }
@@ -148,9 +157,21 @@ internal sealed class AetherpoolGripExchangeFlow : IDisposable
         ctx.StatusLine = $"{_dungeon.NpcName}：製作{_dungeon.GripName} {CraftedCount}/{_target}，距離 {distance:F1}m";
         if (distance > NpcInteractionGuard.MaxInteractDistance)
         {
-            if (!Gameplay.Dalamud.World.VNav.NavmeshReady()) return Fail("本外前往 NPC 需要可用的 vnavmesh；請移到 NPC 附近後再啟動。");
-            var navigation = _navigation!.Navigate(npc.Position, player.Position, NpcInteractionGuard.InteractionRange);
-            if (navigation is NavigationState.Failed or NavigationState.StuckGiveUp) return Fail("前往兌換 NPC 的導航失敗。");
+            if (_dungeon.DungeonId == 3)
+            {
+                _navigation?.Cancel();
+                if (DirectMovementController.ActiveOwner is null || DirectMovementController.ActiveOwner == _directWalk.Name)
+                {
+                    _directWalk.DesiredPosition = npc.Position;
+                    _directWalk.Enabled = true;
+                }
+            }
+            else
+            {
+                if (!Gameplay.Dalamud.World.VNav.NavmeshReady()) return Fail("本外前往 NPC 需要可用的 vnavmesh；請移到 NPC 附近後再啟動。");
+                var navigation = _navigation!.Navigate(npc.Position, player.Position, NpcInteractionGuard.InteractionRange);
+                if (navigation is NavigationState.Failed or NavigationState.StuckGiveUp) return Fail("前往兌換 NPC 的導航失敗。");
+            }
             if (Vector3.DistanceSquared(_lastPosition, player.Position) > .25f)
             {
                 _lastPosition = player.Position;
@@ -159,6 +180,7 @@ internal sealed class AetherpoolGripExchangeFlow : IDisposable
             return false;
         }
         _navigation?.Cancel();
+        if (_directWalk.Enabled) _directWalk.Release();
         if (NpcInteractionGuard.TryInteract(_dungeon.NpcId, _dungeon.NpcName, out var status))
         {
             _interacted = true;
@@ -189,6 +211,7 @@ internal sealed class AetherpoolGripExchangeFlow : IDisposable
     {
         _done = true;
         _navigation?.Cancel();
+        if (_directWalk.Enabled) _directWalk.Release();
         if (_ctx != null)
         {
             _ctx.StatusIsError = true;
@@ -203,6 +226,7 @@ internal sealed class AetherpoolGripExchangeFlow : IDisposable
         _done = true;
         _navigation?.Cancel();
         _navigation = null;
+        _directWalk.Dispose();
         _ctx = null;
     }
 }

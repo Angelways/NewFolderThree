@@ -1,12 +1,14 @@
+using System.Numerics;
 using Dalamud.Game.ClientState.Conditions;
 using DeepDungeon.Fsd.Core;
 using DeepDungeon.Fsd.Dalamud.GameState;
 using DeepDungeon.Fsd.Dalamud.Runtime.Navigation;
+using FFXIVClientStructs.FFXIV.Client.Game;
+using FFXIVClientStructs.FFXIV.Client.Game.UI;
+using FFXIVClientStructs.FFXIV.Client.UI;
 using Gameplay.Dalamud.Movement;
 using Gameplay.Dalamud.World;
 using MasterPlayer.MechanicRuntime;
-using FFXIVClientStructs.FFXIV.Client.Game;
-using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using OmenTools.Extensions;
 using OmenTools.Interop.Game.ExecuteCommand.Implementations;
 
@@ -19,13 +21,26 @@ internal sealed class DungeonEntranceTravel(DungeonData dungeon, RunContext cont
     private const long TravelTimeoutMs = 180_000;
     private const long TeleportTimeoutMs = 45_000;
     private const long ActionRetryMs = 1_500;
+    private const long RelayDialogStepDelayMs = 400;
+    private const long RelayDialogRetryMs = 2_000;
+    private const float DirectWalkHandoffDistance = 5.0f;
 
     private readonly NavigationHelper _navigation = new(context.Navigator);
+    private readonly DirectMovementController _directWalk = new("dungeon entrance travel")
+    {
+        Precision = 0.05f,
+        ClampFinalStep = true
+    };
     private readonly long _startedAt = Environment.TickCount64;
     private long? _teleportRequestedAt;
     private long? _movableSince;
     private long _nextActionAt;
     private bool _loggedRoute;
+    private bool _loggedRelayRoute;
+    private bool _relayDirectFallback;
+    private bool _relayDialogActive;
+    private long _relayInteractedAt;
+    private long? _relayConfirmedAt;
 
     public bool Update()
     {
@@ -43,10 +58,29 @@ internal sealed class DungeonEntranceTravel(DungeonData dungeon, RunContext cont
         if (condition.IsBoundByDuty)
             return Fail("其他副本或排隊中，無法前往地宮入口。");
 
-        if (Service.ClientState.TerritoryType != dungeon.TerritoryIdOutside)
+        bool hasRelay = dungeon.RelayNpcDataId != 0;
+        bool inEntranceZone = EurekaOrthosTravelPolicy.IsInEntranceZone(
+            hasRelay, Vector3.Distance(player.Position, dungeon.EntrancePosition), dungeon.EntranceZoneRadius);
+        float distanceToRelay = hasRelay ? Vector3.Distance(player.Position, dungeon.RelayPosition) : 0f;
+
+        if (EurekaOrthosTravelPolicy.NeedsZoneTeleport(
+            Service.ClientState.TerritoryType, dungeon.TerritoryIdOutside, hasRelay, inEntranceZone, distanceToRelay))
         {
             Suspend();
+            ResetRelayState();
             return UpdateTeleport(now);
+        }
+
+        if (hasRelay && !inEntranceZone)
+            return UpdateRelayTravel(player.Position, condition, now);
+
+        if (_relayDialogActive || _relayConfirmedAt.HasValue)
+        {
+            Service.Log.Info($"[DungeonTravel] Arrived in entrance zone after relay teleport: dungeon={dungeon.DungeonId}, territory={Service.ClientState.TerritoryType}, position={player.Position}");
+            ResetRelayState();
+            Suspend();
+            context.StatusLine = "已傳送至入口區域，等待角色可移動滿 0.5 秒。";
+            return false;
         }
 
         bool mounted = condition[ConditionFlag.Mounted];
@@ -56,6 +90,7 @@ internal sealed class DungeonEntranceTravel(DungeonData dungeon, RunContext cont
         if (atEntrance && !mounted && !condition.IsCasting && !condition[ConditionFlag.Mounting])
         {
             _navigation.Cancel();
+            ReleaseDirectWalk();
             Service.Log.Info($"[DungeonTravel] Arrived: dungeon={dungeon.DungeonId}, territory={dungeon.TerritoryIdOutside}, position={player.Position}");
             return true;
         }
@@ -74,6 +109,7 @@ internal sealed class DungeonEntranceTravel(DungeonData dungeon, RunContext cont
         if (atEntrance)
         {
             _navigation.Cancel();
+            ReleaseDirectWalk();
             context.StatusLine = "已到達入口，正在下坐騎。";
             if (now >= _nextActionAt)
             {
@@ -83,17 +119,49 @@ internal sealed class DungeonEntranceTravel(DungeonData dungeon, RunContext cont
             return false;
         }
 
+        if (dungeon.DirectWalkInEntranceZone)
+        {
+            _navigation.Cancel();
+            if (mounted)
+            {
+                ReleaseDirectWalk();
+                context.StatusLine = "正在下坐騎以前往入口 NPC。";
+                if (now >= _nextActionAt)
+                {
+                    _nextActionAt = now + ActionRetryMs;
+                    MountCommand.Dismount();
+                }
+                return false;
+            }
+            if (!_loggedRoute)
+            {
+                _loggedRoute = true;
+                Service.Log.Info($"[DungeonTravel] Direct entrance route: dungeon={dungeon.DungeonId}, territory={dungeon.TerritoryIdOutside}, destination={dungeon.EntrancePosition}");
+            }
+            if (NavigationRange.Point.HasArrived(player.Position, dungeon.EntrancePosition))
+            {
+                ReleaseDirectWalk();
+                context.StatusLine = "已到達入口座標，等待可互動的 NPC。";
+                return false;
+            }
+            DriveDirectWalk(dungeon.EntrancePosition, "前往地宮入口 NPC 座標");
+            return false;
+        }
+
         if (!VNav.NavmeshReady())
         {
             context.StatusLine = "等待地宮入口導航網格。";
             return false;
         }
 
-        bool mountRequired = _teleportRequestedAt.HasValue ||
-            NavigationRange.Point.Distance(player.Position, dungeon.EntrancePosition) > NpcInteractionGuard.MaxInteractDistance;
+        float entranceDistance = NavigationRange.Point.Distance(player.Position, dungeon.EntrancePosition);
+        bool mountRequired = EurekaOrthosTravelPolicy.ShouldMount(
+            CanMount(), false, isRelayLeg: false, _teleportRequestedAt.HasValue,
+            entranceDistance, NpcInteractionGuard.MaxInteractDistance);
         if (!mounted && mountRequired)
         {
             _navigation.Cancel();
+            ReleaseDirectWalk();
             context.StatusLine = "正在使用隨機坐騎。";
             if (now >= _nextActionAt)
             {
@@ -115,6 +183,201 @@ internal sealed class DungeonEntranceTravel(DungeonData dungeon, RunContext cont
         if (state == NavigationState.Arrived)
             context.StatusLine = "已到達入口座標，等待可互動的 NPC。";
         return false;
+    }
+
+    private bool UpdateRelayTravel(Vector3 playerPos, global::Dalamud.Plugin.Services.ICondition condition, long now)
+    {
+        if (_relayDialogActive)
+            return UpdateRelayDialog(condition, now);
+
+        bool mounted = condition[ConditionFlag.Mounted];
+        bool atRelay = NavigationRange.Point.HasArrived(playerPos, dungeon.RelayPosition)
+            && NpcInteractionGuard.FindByBaseId(dungeon.RelayNpcDataId) is { IsTargetable: true } relayNpc
+            && NpcInteractionGuard.InteractionRange.HasArrived(playerPos, relayNpc.Position);
+
+        if (!CanTravel() || (atRelay || !mounted) && condition[ConditionFlag.Jumping])
+        {
+            Suspend();
+            context.StatusLine = "等待角色可移動。";
+            return false;
+        }
+
+        _movableSince ??= now;
+        if (now - _movableSince.Value < MovementReadyDelayMs)
+        {
+            context.StatusLine = "等待角色可移動滿 0.5 秒後前往傳送 NPC。";
+            return false;
+        }
+
+        if (atRelay)
+        {
+            _navigation.Cancel();
+            ReleaseDirectWalk();
+            if (mounted || condition.IsCasting || condition[ConditionFlag.Mounting])
+            {
+                context.StatusLine = "已到達傳送 NPC 座標，正在下坐騎。";
+                if (now >= _nextActionAt)
+                {
+                    _nextActionAt = now + ActionRetryMs;
+                    MountCommand.Dismount();
+                }
+                return false;
+            }
+            if (now < _nextActionAt)
+                return false;
+            if (NpcInteractionGuard.TryInteract(dungeon.RelayNpcDataId, "前往八劍士前庭", out string interactStatus))
+            {
+                _relayDialogActive = true;
+                _relayInteractedAt = now;
+                _relayConfirmedAt = null;
+                _nextActionAt = now + RelayDialogStepDelayMs;
+                Service.Log.Info($"[DungeonTravel] Interacted with relay NPC {dungeon.RelayNpcDataId} at {playerPos}");
+            }
+            else
+            {
+                _nextActionAt = now + ActionRetryMs;
+            }
+            context.StatusLine = interactStatus;
+            return false;
+        }
+
+        float relayDistance = NavigationRange.Point.Distance(playerPos, dungeon.RelayPosition);
+        if (relayDistance <= DirectWalkHandoffDistance || _relayDirectFallback)
+        {
+            _navigation.Cancel();
+            if (mounted)
+            {
+                ReleaseDirectWalk();
+                context.StatusLine = "接近傳送 NPC，正在下坐騎。";
+                if (now >= _nextActionAt)
+                {
+                    _nextActionAt = now + ActionRetryMs;
+                    MountCommand.Dismount();
+                }
+                return false;
+            }
+            if (NavigationRange.Point.HasArrived(playerPos, dungeon.RelayPosition))
+            {
+                ReleaseDirectWalk();
+                context.StatusLine = "已到達傳送 NPC 座標，等待可互動的 NPC。";
+                return false;
+            }
+            DriveDirectWalk(dungeon.RelayPosition, "精準前往傳送 NPC 座標");
+            return false;
+        }
+
+        if (!VNav.NavmeshReady())
+        {
+            context.StatusLine = "等待摩杜納導航網格。";
+            return false;
+        }
+
+        bool mountRequired = EurekaOrthosTravelPolicy.ShouldMount(
+            CanMount(), false, isRelayLeg: true, _teleportRequestedAt.HasValue,
+            relayDistance, NpcInteractionGuard.MaxInteractDistance);
+        if (!mounted && mountRequired)
+        {
+            _navigation.Cancel();
+            ReleaseDirectWalk();
+            context.StatusLine = "正在使用隨機坐騎。";
+            if (now >= _nextActionAt)
+            {
+                _nextActionAt = now + ActionRetryMs;
+                TryMount();
+            }
+            return false;
+        }
+
+        if (!_loggedRelayRoute)
+        {
+            _loggedRelayRoute = true;
+            Service.Log.Info($"[DungeonTravel] Relay route: dungeon={dungeon.DungeonId}, territory={dungeon.TerritoryIdOutside}, relay={dungeon.RelayPosition}, npc={dungeon.RelayNpcDataId}");
+        }
+        var state = _navigation.Navigate(dungeon.RelayPosition, playerPos, 1.5f);
+        context.StatusLine = $"前往傳送 NPC：{state}";
+        if (state is NavigationState.Arrived or NavigationState.Failed or NavigationState.StuckGiveUp)
+        {
+            _navigation.Cancel();
+            _relayDirectFallback = true;
+        }
+        return false;
+    }
+
+    private unsafe bool UpdateRelayDialog(global::Dalamud.Plugin.Services.ICondition condition, long now)
+    {
+        _navigation.Cancel();
+        ReleaseDirectWalk();
+
+        bool yesnoReady = DeepDungeonUi.TryGetVisibleAddon("SelectYesno", out var yesno)
+            && yesno->IsAddonAndNodesReady()
+            && ((AddonSelectYesno*)yesno)->YesButton != null
+            && ((AddonSelectYesno*)yesno)->YesButton->IsEnabled;
+        bool talkReady = DeepDungeonUi.TryGetTalk(out var talk);
+        var action = EurekaOrthosTravelPolicy.SelectRelayDialogAction(yesnoReady, talkReady);
+
+        if (now >= _nextActionAt && action != RelayDialogAction.None)
+        {
+            if (action == RelayDialogAction.ConfirmYes)
+            {
+                if (DeepDungeonUi.Fire(yesno, 0))
+                {
+                    _relayConfirmedAt = now;
+                    _nextActionAt = now + 500;
+                    context.StatusLine = "已確認前往八劍士前庭，等待傳送。";
+                    Service.Log.Info("[DungeonTravel] Confirmed relay SelectYesno via event callback.");
+                }
+                return false;
+            }
+
+            if (action == RelayDialogAction.AdvanceTalk)
+            {
+                if (DeepDungeonUi.Fire(talk, 0))
+                {
+                    _nextActionAt = now + RelayDialogStepDelayMs;
+                    context.StatusLine = "正在推進傳送 NPC 對話。";
+                }
+                return false;
+            }
+        }
+
+        if (_relayConfirmedAt is { } confirmedAt)
+        {
+            if (now - confirmedAt >= TeleportTimeoutMs)
+                return Fail("傳送至八劍士前庭逾時。");
+            context.StatusLine = "等待傳送至八劍士前庭。";
+            return false;
+        }
+
+        if (!condition.IsOccupiedInEvent && now - _relayInteractedAt >= RelayDialogRetryMs)
+        {
+            _relayDialogActive = false;
+            _nextActionAt = now;
+        }
+        return false;
+    }
+
+    private void DriveDirectWalk(Vector3 destination, string status)
+    {
+        if (DirectMovementController.ActiveOwner is null || DirectMovementController.ActiveOwner == _directWalk.Name)
+        {
+            _directWalk.DesiredPosition = destination;
+            _directWalk.Enabled = true;
+        }
+        context.StatusLine = status;
+    }
+
+    private void ReleaseDirectWalk()
+    {
+        if (_directWalk.Enabled)
+            _directWalk.Release();
+    }
+
+    private void ResetRelayState()
+    {
+        _relayDialogActive = false;
+        _relayConfirmedAt = null;
+        _relayDirectFallback = false;
+        _loggedRelayRoute = false;
     }
 
     private unsafe bool UpdateTeleport(long now)
@@ -154,6 +417,12 @@ internal sealed class DungeonEntranceTravel(DungeonData dungeon, RunContext cont
             && !condition[ConditionFlag.Mounting71];
     }
 
+    private static unsafe bool CanMount()
+    {
+        var actions = ActionManager.Instance();
+        return actions != null && actions->GetActionStatus(ActionType.GeneralAction, MountRoulette) == 0;
+    }
+
     private static unsafe void TryMount()
     {
         var actions = ActionManager.Instance();
@@ -164,6 +433,7 @@ internal sealed class DungeonEntranceTravel(DungeonData dungeon, RunContext cont
     private bool Fail(string status)
     {
         _navigation.Cancel();
+        ReleaseDirectWalk();
         context.StatusLine = status;
         context.StatusIsError = true;
         Service.Log.Warning($"[DungeonTravel] {status}");
@@ -174,7 +444,12 @@ internal sealed class DungeonEntranceTravel(DungeonData dungeon, RunContext cont
     {
         _movableSince = null;
         _navigation.Cancel();
+        ReleaseDirectWalk();
     }
 
-    public void Dispose() => Suspend();
+    public void Dispose()
+    {
+        Suspend();
+        _directWalk.Dispose();
+    }
 }

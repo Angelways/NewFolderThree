@@ -11,6 +11,10 @@ namespace DeepDungeon.Fsd.Dalamud.GameState
 		public uint NpcBaseId;
 		public ushort TerritoryIdOutside;
 		public Vector3 EntrancePosition;
+		public uint RelayNpcDataId;
+		public Vector3 RelayPosition;
+		public float EntranceZoneRadius;
+		public bool DirectWalkInEntranceZone;
 
 		public uint DutyDungeonId;
 		public uint NpcDataId;

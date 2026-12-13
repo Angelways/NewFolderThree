@@ -283,7 +283,7 @@ bool primaryOwnsOperation = true)
     private unsafe EnemyChaseTarget? SelectClearingTarget(Vector3 position, bool allowNew)
     {
         // Combat may start a frame before a hostile appears on the hate list.
-        if (_normalActivity.InCombat && _ctx.FarmingPlan is { Mode: FarmingMode.DeepProgression, DungeonId: 3 })
+        if (_normalActivity.InCombat && _ctx.FarmingPlan is { IsProgression: true, DungeonId: 3 })
             allowNew = false;
         var blockedAggroId = _coordRecoveryController?.BlockedAggroId ?? 0;
         float range = _ctx.CombatAssist.GetEngageRange();

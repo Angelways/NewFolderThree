@@ -39,6 +39,7 @@ internal static class Program
         passed += Run("aetherpool-exchange-and-relic-policies", TestAetherpoolExchangeAndRelicPolicies);
         passed += Run("failure-recovery-and-exit-policies", TestFailureRecoveryAndExitPolicies);
         passed += Run("free-exploration-external-and-dual-save", TestFreeExplorationExternalAndDualSave);
+        passed += Run("eureka-orthos-travel-and-job-policy", TestEurekaOrthosTravelAndJobPolicy);
         Console.WriteLine($"NewFolderThree contract tests: {passed} passed");
         return 0;
     }
@@ -621,11 +622,12 @@ internal static class Program
             "Eureka Orthos normal summit must start on floor 21.");
         Assert(FarmingPlan.TryCreate(FarmingMode.DeepProgression, SaveUse.Create, 1,
             1, false, false, true, true, false, out var eo1, out _, 3) && eo1 != null &&
-            FarmingPlan.TryCreate(FarmingMode.DeepProgression, SaveUse.Create, 21,
-            1, false, false, true, true, false, out var eo21, out _, 3) && eo21 != null &&
             FarmingPlan.TryCreate(FarmingMode.NormalSummit, SaveUse.Create, 21,
             1, false, false, true, true, false, out var eoSummit, out _, 3) && eoSummit != null,
-            "Eureka Orthos must support DeepProgression from 1/21 and NormalSummit from 21.");
+            "Eureka Orthos must support DeepProgression from floor 1 and NormalSummit from floor 21.");
+        Assert(!FarmingPlan.TryCreate(FarmingMode.DeepProgression, SaveUse.Create, 21,
+            1, false, false, true, true, false, out _, out _, 3),
+            "Eureka Orthos DeepProgression (achievement mode) must reject floor 21.");
         Assert(!FarmingPlan.TryCreate(FarmingMode.NormalSummit, SaveUse.Create, 1,
             1, false, false, true, true, false, out _, out _, 3),
             "Eureka Orthos NormalSummit must reject floor 1.");
@@ -819,9 +821,9 @@ internal static class Program
                resolved == enterableSave,
             "Failure save reconciliation must verify the owned slot.");
 
-        Assert(FarmingPlan.TryCreate(FarmingMode.DeepProgression, SaveUse.Create, 21, 1, false, false, true, true, false,
+        Assert(FarmingPlan.TryCreate(FarmingMode.NormalSummit, SaveUse.Create, 21, 1, false, false, true, true, false,
                 out var eoPlan, out _, dungeonId: 3) && eoPlan != null,
-            "EO floor 21 progression plan must succeed.");
+            "EO floor 21 normal summit plan must succeed.");
         var retryDecision = new FarmingSessionDecision(false, 21, true, true, "");
         var preserved = FailedAttemptRecoveryPolicy.Reconcile(eoPlan! with { ContinueOnFailure = true }, retryDecision, enterableSave);
         Assert(!preserved.DeleteOwnedSave && preserved.RecoverFailure && preserved.NextFloor == 21,
@@ -870,6 +872,47 @@ internal static class Program
             Assert(SecondSavePolicy.Decide(dualPlan, completed, out _) == SecondSaveAction.Complete,
                 "Already completed second slot must complete immediately.");
         }
+    }
+
+    private static void TestEurekaOrthosTravelAndJobPolicy()
+    {
+        var eo = DungeonCatalog.EurekaOrthos;
+        Assert(eo.AetheryteId == 24 && eo.TerritoryIdOutside == 156 &&
+               eo.RelayNpcDataId == 1044509 && eo.NpcDataId == 1044504 &&
+               eo.DirectWalkInEntranceZone && eo.EntranceZoneRadius > 0f,
+            "Eureka Orthos catalog must define Mor Dhona aetheryte 24, relay NPC 1044509, entrance NPC 1044504, and direct entrance walk.");
+        Assert(Vector3.Distance(eo.RelayPosition, new Vector3(17.6f, 20.6f, -664.8f)) < 0.01f &&
+               Vector3.Distance(eo.EntrancePosition, new Vector3(669.2f, -1.2f, -112.3f)) < 0.01f,
+            "Eureka Orthos relay and entrance coordinates must match verified world positions.");
+
+        Assert(EurekaOrthosTravelPolicy.IsInEntranceZone(true, 6f, 50f) &&
+               !EurekaOrthosTravelPolicy.IsInEntranceZone(true, 850f, 50f),
+            "Entrance zone detection must separate Hall of the Eight Sentinels from Revenant's Toll.");
+        Assert(EurekaOrthosTravelPolicy.NeedsZoneTeleport(129, 156, true, false, 999f) &&
+               EurekaOrthosTravelPolicy.NeedsZoneTeleport(156, 156, true, false, 200f) &&
+               !EurekaOrthosTravelPolicy.NeedsZoneTeleport(156, 156, true, false, 14f) &&
+               !EurekaOrthosTravelPolicy.NeedsZoneTeleport(156, 156, true, true, 854f),
+            "Zone teleport check must teleport from other zones or far Mor Dhona, but not from Revenant's Toll or Hall of the Eight Sentinels.");
+        Assert(EurekaOrthosTravelPolicy.SelectRelayDialogAction(selectYesnoReady: true, talkReady: true) == RelayDialogAction.ConfirmYes &&
+               EurekaOrthosTravelPolicy.SelectRelayDialogAction(selectYesnoReady: false, talkReady: true) == RelayDialogAction.AdvanceTalk &&
+               EurekaOrthosTravelPolicy.SelectRelayDialogAction(selectYesnoReady: false, talkReady: false) == RelayDialogAction.None,
+            "Relay dialog must prioritize SelectYesno confirmation over underlying Talk.");
+        Assert(!EurekaOrthosTravelPolicy.ShouldMount(canMount: true, directWalkOnly: true, isRelayLeg: false, teleportRequested: true, 6f, 5.5f) &&
+               !EurekaOrthosTravelPolicy.ShouldMount(canMount: true, directWalkOnly: false, isRelayLeg: true, teleportRequested: true, 14f, 5.5f) &&
+               EurekaOrthosTravelPolicy.ShouldMount(canMount: true, directWalkOnly: false, isRelayLeg: true, teleportRequested: true, 40f, 5.5f) &&
+               !EurekaOrthosTravelPolicy.ShouldMount(canMount: false, directWalkOnly: false, isRelayLeg: false, teleportRequested: true, 100f, 5.5f),
+            "Mount policy must never stall in no-mount or direct-walk zones, and should walk short relay distances.");
+
+        Assert(RecommendedJobPolicy.IsRecommended(3, RecommendedJobPolicy.BlackMageJobId) &&
+               !RecommendedJobPolicy.IsRecommended(3, PotdMachinistActionPolicy.MachinistJobId) &&
+               RecommendedJobPolicy.TryGetWarning(3, 31, out var eoWarn) && eoWarn.Contains("黑魔法師"),
+            "Eureka Orthos must recommend Black Mage only.");
+        Assert(RecommendedJobPolicy.IsRecommended(4, RecommendedJobPolicy.BlackMageJobId) &&
+               RecommendedJobPolicy.IsRecommended(4, PotdMachinistActionPolicy.MachinistJobId) &&
+               RecommendedJobPolicy.TryGetWarning(4, 39, out var ptWarn) && ptWarn.Contains("黑魔法師或機工士"),
+            "Pilgrim's Traverse must continue recommending Black Mage or Machinist.");
+        Assert(RecommendedJobPolicy.IsRecommended(1, 31) && RecommendedJobPolicy.IsRecommended(2, 31),
+            "PotD and HoH must not emit soft recommendation popups.");
     }
 
     private static void Assert(bool condition, string message)

@@ -597,7 +597,7 @@ internal sealed class FloorSurveyController : IDisposable
     	InstanceContentDeepDungeon* dd,
     	string reason)
     {
-        if (_ctx.FarmingPlan?.Mode == FarmingMode.DeepProgression ||
+        if (_ctx.FarmingPlan?.IsProgression == true ||
             !DungeonCatalog.SupportsNaturalPtStones(dd->DeepDungeonId) ||
     	    !DeepDungeonFloorItemUsePolicy.CanUsePtIncense(
     		    dd->DeepDungeonBanId) ||

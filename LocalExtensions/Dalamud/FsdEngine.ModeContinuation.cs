@@ -37,7 +37,7 @@ internal partial class FsdEngine
             int restart = mode switch
             {
                 FarmingMode.NormalSummit => FarmingPlan.SummitStartFloor(dungeon),
-                FarmingMode.DeepProgression => dungeon == 3 ? settings.OrthosStartFloor : 1,
+                FarmingMode.DeepProgression => 1,
                 _ => _fsfScenarioIndex == 0 ? 21 : 31
             };
             var use = mode is FarmingMode.Aetherpool or FarmingMode.HoardDiscovery ? SaveUse.Prepared : SaveUse.Create;

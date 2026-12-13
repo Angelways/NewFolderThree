@@ -1,6 +1,5 @@
 using Dalamud.Bindings.ImGui;
 using DeepDungeon.Fsd.Core;
-using DeepDungeon.Fsd.Dalamud.GameState;
 
 namespace DeepDungeon.Fsd.Dalamud;
 
@@ -11,19 +10,19 @@ internal partial class FsdEngine
     private const string DebugJobPopup = "職業建議###fsd_debug_job";
     private JobConfirmation? _pendingFarmingJob, _pendingResumeJob, _pendingDebugJob;
 
-    private sealed record JobConfirmation(ulong Character, uint Job, Action Continue);
+    private sealed record JobConfirmation(uint DungeonId, ulong Character, uint Job, string Message, Action Continue);
 
     private static void ConfirmPilgrimsJob(uint dungeonId, Action start, string popup, ref JobConfirmation? pending)
     {
         ulong character = Service.PlayerState.ContentId;
         uint job = Service.LocalPlayer?.ClassJob.RowId ?? 0;
-        if (dungeonId != DungeonCatalog.PilgrimsTraverse.DungeonId || job is 25 or PotdMachinistActionPolicy.MachinistJobId)
+        if (!RecommendedJobPolicy.TryGetWarning(dungeonId, job, out string message))
         {
             start();
             return;
         }
 
-        pending = new JobConfirmation(character, job, start);
+        pending = new JobConfirmation(dungeonId, character, job, message, start);
         ImGui.OpenPopup(popup);
     }
 
@@ -47,7 +46,7 @@ internal partial class FsdEngine
                 return;
             }
 
-            ImGui.TextUnformatted("朝聖交錯路推薦使用黑魔法師或機工士。");
+            ImGui.TextUnformatted(request.Message);
             ImGui.TextUnformatted("目前職業不在推薦名單內，是否繼續？");
             ImGui.Spacing();
             bool cancel = ImGui.Button("取消");

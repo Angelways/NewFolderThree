@@ -59,7 +59,7 @@ public sealed partial record FarmingPlan(
         plan = null;
         bool validProgressionStart = mode == FarmingMode.NormalSummit
             ? dungeonId is 1 or 2 or 3 or 4 && startFloor == SummitStartFloor(dungeonId)
-            : startFloor == 1 || dungeonId == 3 && startFloor == 21;
+            : startFloor == 1;
         error = !Enum.IsDefined(mode) || !Enum.IsDefined(saveUse) ? "未知玩法或存檔用途。"
             : dungeonId is not (1 or 2 or 3 or 4) ? "不支援此地宮。"
             : dungeonId != 4 && !IsProgressionMode(mode) ? "此地宮目前只支援深層攻略模式。"
