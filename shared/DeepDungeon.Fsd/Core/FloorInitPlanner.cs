@@ -2,6 +2,7 @@ namespace DeepDungeon.Fsd.Core
 {
     public static class FloorInitPlanner
     {
+        public const uint SafetyPomanderSlotIndex = 0;
         public const uint SightPomanderSlotIndex = 1;
         public const uint StrengthPomanderSlotIndex = 2;
         public const uint SteelPomanderSlotIndex = 3;

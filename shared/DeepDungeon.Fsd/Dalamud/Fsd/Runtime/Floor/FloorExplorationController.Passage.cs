@@ -6,10 +6,103 @@ namespace DeepDungeon.Fsd.Dalamud.Runtime.Floor;
 
 internal sealed partial class FloorExplorationController
 {
+    private bool _hohOpenFloorSafetyDone;
+    private int _hohOpenFloorSafetyRejectedDispatches;
+    private DateTime? _hohOpenFloorSafetyWaitStartedAtUtc;
+
+    internal unsafe bool PrepareHohOpenFloorSafety(InstanceContentDeepDungeon* dd)
+    {
+        if (dd == null || Kind != FloorRuntimeKind.Normal ||
+            _phase is not (FloorPhase.FloorSetup or FloorPhase.FloorActive) ||
+            Service.LocalPlayer is not { IsDead: false })
+            return false;
+
+        const uint safety = FloorInitPlanner.SafetyPomanderSlotIndex;
+        bool applies = HohOpenFloorSafetyPolicy.AppliesToFloor(
+            dd->DeepDungeonId, dd->Floor, dd->LayoutInitializationType, _ctx?.Duty.IsBossFloor == true);
+        if (!applies || _hohOpenFloorSafetyDone)
+            return false;
+
+        bool activeOrConfirmed = _pomanderManager.IsActive(safety) ||
+            _ctx?.Knowledge.Floor?.WasPomanderUseConfirmed(safety) == true;
+        if (activeOrConfirmed)
+        {
+            _hohOpenFloorSafetyDone = true;
+            return false;
+        }
+
+        bool pendingSafety = ItemUse.Pending?.Purpose == FloorItemUsePurpose.HohOpenFloorSafety;
+        bool pomandersAllowed = DeepDungeonFloorItemUsePolicy.CanUsePomanders(dd->DeepDungeonBanId);
+        bool safetyAvailable = IsPomanderAvailableForFloorUse(safety);
+
+        var now = DateTime.UtcNow;
+        if (pomandersAllowed && safetyAvailable && !pendingSafety)
+            _hohOpenFloorSafetyWaitStartedAtUtc ??= now;
+
+        int elapsedMs = _hohOpenFloorSafetyWaitStartedAtUtc is { } startedAt
+            ? (int)Math.Clamp((now - startedAt).TotalMilliseconds, 0, int.MaxValue)
+            : 0;
+
+        var decision = HohOpenFloorSafetyPolicy.Decide(new HohOpenFloorSafetySnapshot(
+            Applies: applies,
+            CompletedOrAbandoned: _hohOpenFloorSafetyDone,
+            SafetyActiveOrConfirmed: activeOrConfirmed,
+            PomandersAllowed: pomandersAllowed,
+            SafetyAvailable: safetyAvailable,
+            PendingSafety: pendingSafety,
+            CanAttemptUse: CanAttemptPomanderUse(),
+            RejectedDispatches: _hohOpenFloorSafetyRejectedDispatches,
+            ElapsedWaitMilliseconds: elapsedMs));
+
+        switch (decision)
+        {
+            case HohOpenFloorSafetyAction.Wait:
+                _status = pendingSafety
+                    ? "天宮大平層：等待咒印解除確認"
+                    : "天宮大平層：準備施放咒印解除";
+                return true;
+            case HohOpenFloorSafetyAction.DispatchSafety:
+                if (TryUsePomander(safety, dd, "HoH 90-99 open-floor safety", FloorItemUsePurpose.HohOpenFloorSafety))
+                {
+                    _status = "天宮大平層：已施放咒印解除，等待確認";
+                    return true;
+                }
+                _hohOpenFloorSafetyRejectedDispatches++;
+                if (_hohOpenFloorSafetyRejectedDispatches >= HohOpenFloorSafetyPolicy.MaximumRejectedDispatches)
+                {
+                    AbandonHohOpenFloorSafety(dd->Floor, "dispatch-rejected");
+                    return false;
+                }
+                return true;
+            default:
+                if (pomandersAllowed && safetyAvailable &&
+                    (_hohOpenFloorSafetyRejectedDispatches >= HohOpenFloorSafetyPolicy.MaximumRejectedDispatches ||
+                     elapsedMs >= HohOpenFloorSafetyPolicy.MaximumWaitMilliseconds))
+                {
+                    AbandonHohOpenFloorSafety(dd->Floor, "wait-timeout");
+                }
+                return false;
+        }
+    }
+
+    internal void ObserveHohOpenFloorSafetyExhausted(PendingFloorItemUse pending)
+    {
+        if (pending.Purpose == FloorItemUsePurpose.HohOpenFloorSafety)
+            AbandonHohOpenFloorSafety(Floor, "confirmation-exhausted");
+    }
+
+    private void AbandonHohOpenFloorSafety(byte floor, string reason)
+    {
+        if (_hohOpenFloorSafetyDone) return;
+        _hohOpenFloorSafetyDone = true;
+        Service.Log.Warning($"[FloorPhase] HoH open-floor Safety did not complete on floor {floor} ({reason}); continuing normal flow.");
+        RecordReplayEvent("hoh-open-floor-safety-skipped", new { floor, reason });
+    }
+
     internal unsafe bool PrepareHohPassage(InstanceContentDeepDungeon* dd)
     {
-        const uint safety = 0, concealment = 12, concealedStatus = 1496;
-        if (dd->DeepDungeonId != 2 || FloorTerrainProfile.LayoutIndex(dd->LayoutInitializationType) != 2 ||
+        const uint safety = FloorInitPlanner.SafetyPomanderSlotIndex, concealment = 12, concealedStatus = 1496;
+        if (!FloorTerrainProfile.IsHohOpenFloor(dd->DeepDungeonId, dd->LayoutInitializationType) ||
             _siteDriver?.Head?.Kind is not (Coord.ObjectiveSiteKind.Passage or Coord.ObjectiveSiteKind.PassageSearch) ||
             !DeepDungeonFloorItemUsePolicy.CanUsePomanders(dd->DeepDungeonBanId))
             return false;

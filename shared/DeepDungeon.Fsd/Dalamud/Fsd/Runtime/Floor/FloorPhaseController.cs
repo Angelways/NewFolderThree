@@ -273,6 +273,11 @@ namespace DeepDungeon.Fsd.Dalamud.Runtime.Floor
 					activeRuntime.IngestKnowledge(dd);
 
                 if (_ctx.StatusIsError) return;
+                if (activeRuntime.PrepareHohOpenFloorSafety(dd))
+                {
+                    CancelActiveMovement();
+                    return;
+                }
                 if (activeRuntime.UpdateProgressionItems(dd))
                 {
                     CancelActiveMovement();

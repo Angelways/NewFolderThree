@@ -29,6 +29,7 @@ internal static class Program
         passed += Run("rsr-machinist-action-control", TestRsrMachinistActionControl);
         passed += Run("boss-pull-on-idle-boss-floor", TestBossPullTimer);
         passed += Run("stable-passage-room-routing", TestStablePassageRoomRouting);
+        passed += Run("hoh-open-floor-safety-policy", TestHohOpenFloorSafetyPolicy);
         Console.WriteLine($"NewFolderThree contract tests: {passed} passed");
         return 0;
     }
@@ -526,6 +527,63 @@ internal static class Program
             if (Directory.Exists(configRoot))
                 Directory.Delete(configRoot, recursive: true);
         }
+    }
+
+    private static void TestHohOpenFloorSafetyPolicy()
+    {
+        Assert(FloorInitPlanner.SafetyPomanderSlotIndex == 0,
+            "Safety pomander must map to slot 0.");
+        Assert(FloorTerrainProfile.IsHohOpenFloor(2, 5) &&
+               !FloorTerrainProfile.IsHohOpenFloor(2, 1) &&
+               !FloorTerrainProfile.IsHohOpenFloor(2, 2) &&
+               !FloorTerrainProfile.IsHohOpenFloor(1, 5) &&
+               !FloorTerrainProfile.IsHohOpenFloor(4, 5),
+            "Only Heaven-on-High initialization type 5 (layout 2) is an open-floor map.");
+
+        for (int floor = 90; floor <= 99; floor++)
+        {
+            Assert(HohOpenFloorSafetyPolicy.AppliesToFloor(2, floor, 5, isBossFloor: false),
+                $"HoH open-floor safety must apply on non-boss floor {floor}.");
+            Assert(!HohOpenFloorSafetyPolicy.AppliesToFloor(2, floor, 1, isBossFloor: false) &&
+                   !HohOpenFloorSafetyPolicy.AppliesToFloor(2, floor, 2, isBossFloor: false),
+                $"HoH normal room layouts must not trigger open-floor safety on floor {floor}.");
+        }
+        Assert(!HohOpenFloorSafetyPolicy.AppliesToFloor(2, 90, 5, isBossFloor: true) &&
+               !HohOpenFloorSafetyPolicy.AppliesToFloor(2, 89, 5, isBossFloor: false) &&
+               !HohOpenFloorSafetyPolicy.AppliesToFloor(2, 100, 5, isBossFloor: false) &&
+               !HohOpenFloorSafetyPolicy.AppliesToFloor(1, 95, 5, isBossFloor: false) &&
+               !HohOpenFloorSafetyPolicy.AppliesToFloor(4, 95, 5, isBossFloor: false),
+            "Boss floors, floors outside 90-99, and non-HoH dungeons must be excluded.");
+
+        var ready = new HohOpenFloorSafetySnapshot(
+            Applies: true,
+            CompletedOrAbandoned: false,
+            SafetyActiveOrConfirmed: false,
+            PomandersAllowed: true,
+            SafetyAvailable: true,
+            PendingSafety: false,
+            CanAttemptUse: true,
+            RejectedDispatches: 0,
+            ElapsedWaitMilliseconds: 0);
+
+        Assert(HohOpenFloorSafetyPolicy.Decide(ready) == HohOpenFloorSafetyAction.DispatchSafety,
+            "An eligible HoH 90-99 open floor must dispatch Safety before normal work.");
+        Assert(HohOpenFloorSafetyPolicy.Decide(ready with { CanAttemptUse = false }) == HohOpenFloorSafetyAction.Wait,
+            "Transient cast/animation lock must wait briefly before dispatching Safety.");
+        Assert(HohOpenFloorSafetyPolicy.Decide(ready with { PendingSafety = true, CanAttemptUse = false }) == HohOpenFloorSafetyAction.Wait,
+            "A pending Safety request must wait for confirmation.");
+        Assert(HohOpenFloorSafetyPolicy.Decide(ready with { SafetyActiveOrConfirmed = true }) == HohOpenFloorSafetyAction.Continue,
+            "Active or confirmed Safety must continue immediately.");
+        Assert(HohOpenFloorSafetyPolicy.Decide(ready with { SafetyAvailable = false }) == HohOpenFloorSafetyAction.Continue,
+            "Missing or unusable Safety must continue without stopping.");
+        Assert(HohOpenFloorSafetyPolicy.Decide(ready with { PomandersAllowed = false }) == HohOpenFloorSafetyAction.Continue,
+            "Item Penalty must not stall the floor flow.");
+        Assert(HohOpenFloorSafetyPolicy.Decide(ready with { RejectedDispatches = HohOpenFloorSafetyPolicy.MaximumRejectedDispatches }) == HohOpenFloorSafetyAction.Continue,
+            "Repeated dispatch failures must abandon Safety and continue the floor.");
+        Assert(HohOpenFloorSafetyPolicy.Decide(ready with { ElapsedWaitMilliseconds = HohOpenFloorSafetyPolicy.MaximumWaitMilliseconds }) == HohOpenFloorSafetyAction.Continue,
+            "Waiting past the bounded timeout must abandon Safety and continue the floor.");
+        Assert(HohOpenFloorSafetyPolicy.Decide(ready with { CompletedOrAbandoned = true }) == HohOpenFloorSafetyAction.Continue,
+            "Once abandoned or completed for the floor, Safety must not block again.");
     }
 
     private static void Assert(bool condition, string message)

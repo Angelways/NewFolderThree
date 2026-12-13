@@ -1445,6 +1445,7 @@ bool primaryOwnsOperation = true)
         }
 
         this.Survey.ObserveExhaustedItem(pending.Purpose);
+        ObserveHohOpenFloorSafetyExhausted(pending);
     }
 
     private unsafe void ObserveHoardCount(InstanceContentDeepDungeon* dd, string checkpoint)
