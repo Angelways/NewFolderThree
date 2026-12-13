@@ -40,6 +40,7 @@ internal static class Program
         passed += Run("failure-recovery-and-exit-policies", TestFailureRecoveryAndExitPolicies);
         passed += Run("free-exploration-external-and-dual-save", TestFreeExplorationExternalAndDualSave);
         passed += Run("eureka-orthos-travel-and-job-policy", TestEurekaOrthosTravelAndJobPolicy);
+        passed += Run("hoard-hazard-avoidance-priority", TestHoardHazardAvoidancePriority);
         Console.WriteLine($"NewFolderThree contract tests: {passed} passed");
         return 0;
     }
@@ -952,6 +953,42 @@ internal static class Program
             "Pilgrim's Traverse must continue recommending Black Mage or Machinist.");
         Assert(RecommendedJobPolicy.IsRecommended(1, 31) && RecommendedJobPolicy.IsRecommended(2, 31),
             "PotD and HoH must not emit soft recommendation popups.");
+    }
+
+    private static void TestHoardHazardAvoidancePriority()
+    {
+        foreach (var kind in new[]
+        {
+            FloorObjectiveKind.DiscoverHoard,
+            FloorObjectiveKind.CompleteKnownHoard,
+            FloorObjectiveKind.OpenVisibleBandedChest,
+            FloorObjectiveKind.OpenPlannedChest
+        })
+        {
+            Assert(HoardHazardPriorityPolicy.ShouldPreemptObjective(planForHazards: true, playerDead: false, kind),
+                $"Active hazards must preempt {kind} so damage avoidance takes priority.");
+            Assert(HoardHazardPriorityPolicy.ShouldFreezeWorkSwitch(planForHazards: true, playerDead: false, kind),
+                $"Active hazards must freeze route head switching during {kind} avoidance.");
+            Assert(!HoardHazardPriorityPolicy.ShouldPreemptObjective(planForHazards: false, playerDead: false, kind) &&
+                   !HoardHazardPriorityPolicy.ShouldPreemptObjective(planForHazards: true, playerDead: true, kind),
+                $"No preemption for {kind} when hazards are absent or player is dead.");
+        }
+
+        foreach (var kind in new[]
+        {
+            FloorObjectiveKind.None,
+            FloorObjectiveKind.FinishCombatBeforePassage,
+            FloorObjectiveKind.DefeatBoss,
+            FloorObjectiveKind.EnterPassage,
+            FloorObjectiveKind.FindPassage
+        })
+        {
+            Assert(!HoardHazardPriorityPolicy.ShouldPreemptObjective(planForHazards: true, playerDead: false, kind),
+                $"Hazard preemption policy must not override {kind}.");
+        }
+
+        Assert(HoardHazardPriorityPolicy.HazardAvoidancePriority < 10,
+            "Hazard avoidance priority must strictly outrank normal floor objective priority (10).");
     }
 
     private static void Assert(bool condition, string message)

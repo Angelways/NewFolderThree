@@ -21,6 +21,7 @@ internal sealed class CoordPipeline
     private readonly MovementArbiter _arbiter = new();
     private Vector3? _idleAnchor;
     private readonly EncounterDriver _encounter = new();
+    private readonly AvoidHazardOp _hazardAvoidOp = new();
     private readonly List<(FloorOperation op, MoveClaim claim)> _claims = new(8);
     private readonly Action<string, object> _record;
     private FloorOperation? _objectiveOp;
@@ -123,15 +124,22 @@ internal sealed class CoordPipeline
             op != null && _lastMasked.Contains(op) ? _lastDt : 0f);
 
         _claims.Clear();
-        if (native.Search is { } work)
+        bool freezeWorkSwitch = _objectiveOp != null &&
+            HoardHazardPriorityPolicy.ShouldFreezeWorkSwitch(planForHazards, playerDead, _objectiveOp.Objective);
+        if (!freezeWorkSwitch && native.Search is { } work)
             EnsureWorkOp(work, facts);
         _selectedObjective = _objectiveOp?.Objective ?? FloorObjectiveKind.None;
+        bool hazardPreemptsObjective = _objectiveOp != null &&
+            HoardHazardPriorityPolicy.ShouldPreemptObjective(planForHazards, playerDead, _objectiveOp.Objective);
         // Only a RUNNING operation protects the commit — a retained
         // Failed op must never pin the head through ProtectsCommit.
         var protectsCommit = false;
         if (_objectiveOp != null)
         {
-            var status = _objectiveOp.Tick(facts, native, now, AuthorityFor(_objectiveOp));
+            var authority = hazardPreemptsObjective
+                ? new OpAuthority(false, 0f, Math.Max(dt, 0.001f))
+                : AuthorityFor(_objectiveOp);
+            var status = _objectiveOp.Tick(facts, native, now, authority);
             if (status == OpStatus.Running)
             {
                 protectsCommit = _objectiveOp.ProtectsCommit;
@@ -139,6 +147,11 @@ internal sealed class CoordPipeline
             }
             else
                 RetireObjectiveOp(status, native);
+        }
+        if (hazardPreemptsObjective && _objectiveOp != null)
+        {
+            _hazardAvoidOp.Tick(facts, native, now, AuthorityFor(_hazardAvoidOp));
+            _claims.Add((_hazardAvoidOp, _hazardAvoidOp.Claim));
         }
         // Publish the bound op's actual in-progress state AFTER ticking —
         // the next scheduler decision sees the real dwell/interaction
@@ -443,5 +456,15 @@ internal sealed class CoordPipeline
         });
         _objectiveOp?.OnRetired();
         _objectiveOp = null;
+    }
+
+    private sealed class AvoidHazardOp()
+        : FloorOperation(FloorObjectiveKind.None, HoardHazardPriorityPolicy.HazardAvoidancePriority, int.MaxValue)
+    {
+        internal override OpStatus Tick(in FloorFacts facts, INativeBoundary native, DateTime now, in OpAuthority authority)
+        {
+            Claim = MoveClaim.Hold(Priority);
+            return OpStatus.Running;
+        }
     }
 }
