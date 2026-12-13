@@ -30,6 +30,7 @@ internal static class Program
         passed += Run("boss-pull-on-idle-boss-floor", TestBossPullTimer);
         passed += Run("stable-passage-room-routing", TestStablePassageRoomRouting);
         passed += Run("hoh-open-floor-safety-policy", TestHohOpenFloorSafetyPolicy);
+        passed += Run("eureka-orthos-farming-compatibility", TestEurekaOrthosFarmingCompatibility);
         Console.WriteLine($"NewFolderThree contract tests: {passed} passed");
         return 0;
     }
@@ -290,7 +291,7 @@ internal static class Program
     private static void TestBossPullTimer()
     {
         var timer = new BossPullTimer();
-        foreach (var (dungeon, boss, terminal) in new (uint, byte, byte)[] { (1, 10, 200), (2, 10, 100), (4, 10, 100), (4, 99, 100) })
+        foreach (var (dungeon, boss, terminal) in new (uint, byte, byte)[] { (1, 10, 200), (2, 10, 100), (3, 10, 100), (3, 99, 100), (4, 10, 100), (4, 99, 100) })
         {
             DeepDungeonStateSnapshot AtFloor(byte number) => new(
                 true, true, true, dungeon, number, DeepDungeonFloorClassifier.Classify(dungeon, number), false, 0);
@@ -319,7 +320,7 @@ internal static class Program
             Assert(!timer.CanAttempt(150_000), "Stopping FSD must discard the pending pull.");
         }
 
-        foreach (uint dungeon in new uint[] { 1, 2, 3 })
+        foreach (uint dungeon in new uint[] { 1, 2 })
         {
             var floor = new DeepDungeonStateSnapshot(true, true, true, dungeon, 99,
                 DeepDungeonFloorClassifier.Classify(dungeon, 99), false, 0);
@@ -584,6 +585,29 @@ internal static class Program
             "Waiting past the bounded timeout must abandon Safety and continue the floor.");
         Assert(HohOpenFloorSafetyPolicy.Decide(ready with { CompletedOrAbandoned = true }) == HohOpenFloorSafetyAction.Continue,
             "Once abandoned or completed for the floor, Safety must not block again.");
+    }
+
+    private static void TestEurekaOrthosFarmingCompatibility()
+    {
+        Assert(FarmingPlan.SummitStartFloor(3) == 21,
+            "Eureka Orthos normal summit must start on floor 21.");
+        Assert(FarmingPlan.TryCreate(FarmingMode.DeepProgression, SaveUse.Create, 1,
+            1, false, false, true, true, false, out var eo1, out _, 3) && eo1 != null &&
+            FarmingPlan.TryCreate(FarmingMode.DeepProgression, SaveUse.Create, 21,
+            1, false, false, true, true, false, out var eo21, out _, 3) && eo21 != null &&
+            FarmingPlan.TryCreate(FarmingMode.NormalSummit, SaveUse.Create, 21,
+            1, false, false, true, true, false, out var eoSummit, out _, 3) && eoSummit != null,
+            "Eureka Orthos must support DeepProgression from 1/21 and NormalSummit from 21.");
+        Assert(!FarmingPlan.TryCreate(FarmingMode.NormalSummit, SaveUse.Create, 1,
+            1, false, false, true, true, false, out _, out _, 3),
+            "Eureka Orthos NormalSummit must reject floor 1.");
+
+        var settings = new FarmingSettings { DungeonId = 4, Mode = FarmingMode.Hoard };
+        Assert(settings.GetMode(3) == FarmingMode.DeepProgression,
+            "Eureka Orthos mode must not fall back to Pilgrim's Traverse Hoard mode.");
+        settings.SetMode(3, FarmingMode.NormalSummit);
+        Assert(settings.GetMode(3) == FarmingMode.NormalSummit && settings.GetMode(4) == FarmingMode.Hoard,
+            "Setting Eureka Orthos mode must remain isolated from Pilgrim's Traverse mode.");
     }
 
     private static void Assert(bool condition, string message)

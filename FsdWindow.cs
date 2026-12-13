@@ -49,6 +49,10 @@ internal sealed class FsdWindow : Window
             ImGui.BulletText("自動躲避, 如 Bossmod Reborn.");
             ImGui.Spacing();
             ImGui.TextWrapped("死靈術士需要強強 PC, 請勿制限低幀.");
+            ImGui.Spacing();
+            ImGui.Separator();
+            ImGui.Spacing();
+            DrawTelemetryDisclosure();
             ImGui.EndTabItem();
         }
 
@@ -136,6 +140,24 @@ internal sealed class FsdWindow : Window
             _configuration.DeepDungeonForceMoveEnabled = forceMove;
             _configuration.SavePluginConfig();
         }
+    }
+
+    private void DrawTelemetryDisclosure()
+    {
+        ImGui.Text("社群共創遙測與證據上傳");
+        bool telemetryEnabled = _configuration.CommunityTelemetryEnabled;
+        if (ImGui.Checkbox("啟用社群共創遙測與地圖證據上傳", ref telemetryEnabled))
+        {
+            _configuration.CommunityTelemetryEnabled = telemetryEnabled;
+            _configuration.SavePluginConfig();
+        }
+        var capabilities = NewFolder3BuildProfile.Capabilities;
+        bool hasEndpoint = capabilities.HasCommunityEvidenceUpload ||
+            capabilities.HasUsageTelemetry ||
+            capabilities.HasLongRunLogUpload;
+        ImGui.TextWrapped(hasEndpoint
+            ? "狀態：本構建已配置社群端點；啟用時將以隨機匿名安裝識別碼上傳每日使用次數、精細地圖點位證據及長耗時／異常寶藏的脫敏回放日誌（不包含角色、帳號或伺服器資訊），取消勾選即立即停用。"
+            : "狀態：目前公開構建未配置遠端上傳端點（離線模式），不會向外部伺服器傳送資料；若未來載入配置了社群端點的構建，可隨時透過上方開關停用。");
     }
 
 }

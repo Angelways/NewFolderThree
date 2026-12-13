@@ -41,6 +41,7 @@ public sealed record FarmingPlan(
     {
         1 => 51,
         2 => 21,
+        3 => 21,
         4 => 71,
         _ => throw new ArgumentOutOfRangeException(nameof(dungeonId))
     };
@@ -50,8 +51,11 @@ public sealed record FarmingPlan(
         out FarmingPlan? plan, out string error, uint dungeonId = 4)
     {
         plan = null;
+        bool validProgressionStart = mode == FarmingMode.NormalSummit
+            ? dungeonId is 1 or 2 or 3 or 4 && startFloor == SummitStartFloor(dungeonId)
+            : startFloor == 1 || dungeonId == 3 && startFloor == 21;
         error = !Enum.IsDefined(mode) || !Enum.IsDefined(saveUse) ? "未知玩法或存檔用途。"
-            : dungeonId is not (1 or 2 or 4) ? "不支援此地宮。"
+            : dungeonId is not (1 or 2 or 3 or 4) ? "不支援此地宮。"
             : dungeonId != 4 && !IsProgressionMode(mode) ? "此地宮目前只支援深層攻略模式。"
             : cycles < 1 ? "循環次數必須至少為 1。"
             : mode == FarmingMode.Hoard && saveUse != SaveUse.Create
@@ -62,8 +66,7 @@ public sealed record FarmingPlan(
                 ? "強化／陶片玩法至少選擇銀箱或銅箱。"
             : !FarmingTargetPolicy.IsValid(mode, new(hoard, gold, silver, bronze))
                 ? "此模式的寶藏／寶箱選項不相容。"
-            : IsProgressionMode(mode) && (saveUse != SaveUse.Create ||
-                startFloor != (mode == FarmingMode.NormalSummit ? SummitStartFloor(dungeonId) : 1))
+            : IsProgressionMode(mode) && (saveUse != SaveUse.Create || !validProgressionStart)
                 ? "深層攻略起點與地宮設定不符。"
             : mode == FarmingMode.Hoard && saveUse == SaveUse.Create && startFloor is not (21 or 31)
                 ? "目前固定層段挖寶支援 PT 21–30、31–40。"

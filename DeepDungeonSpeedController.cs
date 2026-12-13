@@ -4,7 +4,7 @@ using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Hooking;
 using Dalamud.Plugin.Services;
 using DeepDungeon.Fsd.Core;
-using DeepDungeon.Fsd.Dalamud.Utilities;
+using Gameplay.Dalamud.Movement;
 using FFXIVClientStructs.FFXIV.Client.Game.Event;
 using OmenTools.Interop.Game.Models.Native;
 

@@ -5,16 +5,20 @@ namespace DeepDungeon.Fsd.Runtime;
 public sealed class FarmingSettings
 {
     public uint DungeonId { get; set; } = 4;
+    public int OrthosStartFloor { get; set; } = 1;
     public FarmingMode Mode { get; set; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public bool? PalaceNormalSummit { get; set; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public bool? HeavenOnHighNormalSummit { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? OrthosNormalSummit { get; set; }
 
     public FarmingMode GetMode(uint dungeonId) => dungeonId switch
     {
         1 => PalaceNormalSummit == true ? FarmingMode.NormalSummit : FarmingMode.DeepProgression,
         2 => HeavenOnHighNormalSummit == true ? FarmingMode.NormalSummit : FarmingMode.DeepProgression,
+        3 => OrthosNormalSummit == true ? FarmingMode.NormalSummit : FarmingMode.DeepProgression,
         _ => Mode
     };
 
@@ -24,6 +28,7 @@ public sealed class FarmingSettings
         {
             case 1: PalaceNormalSummit = mode == FarmingMode.NormalSummit ? true : null; break;
             case 2: HeavenOnHighNormalSummit = mode == FarmingMode.NormalSummit ? true : null; break;
+            case 3: OrthosNormalSummit = mode == FarmingMode.NormalSummit ? true : null; break;
             default: Mode = mode; break;
         }
     }

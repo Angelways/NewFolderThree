@@ -1,3 +1,4 @@
+using Gameplay.Dalamud.World;
 using System.Text.Json;
 using Dalamud.Bindings.ImGui;
 using DeepDungeon.Fsd.Core;
@@ -31,7 +32,7 @@ internal partial class FsdEngine
     {
         var checkpoint = JsonSerializer.Deserialize<ProgressionCheckpoint>(File.ReadAllBytes(path));
         if (checkpoint is not { Character: > 0, CompletedCycles: >= 0, Failures: >= 0,
-                Plan: { IsProgression: true, SaveUse: SaveUse.Create, DungeonId: 1 or 2 or 4,
+                Plan: { IsProgression: true, SaveUse: SaveUse.Create, DungeonId: 1 or 2 or 3 or 4,
                     TargetCycles: > 0, HoldAfterClear: false, StopAfterFloor: null },
                 Slot: { Index: 0 or 1, Empty: false, Enterable: true, RowFingerprint.Length: 64 } } ||
             checkpoint.Slot.StartFloor <= checkpoint.Plan.StartFloor ||
@@ -96,6 +97,7 @@ internal partial class FsdEngine
             {
                 1 => "死者宮殿",
                 2 => "天之御柱",
+                3 => "正統優雷卡",
                 _ => "朝聖交錯路"
             };
             string time = timestamp.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");

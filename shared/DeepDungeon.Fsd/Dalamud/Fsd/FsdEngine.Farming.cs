@@ -25,7 +25,8 @@ internal partial class FsdEngine
         ["挖寶藏", "強化／陶片", "寶藏發現成就", "死靈術士（成就）", "普通登頂"];
     private static readonly string[] ProgressionModeLabels = ["死靈術士（成就）", "普通登頂"];
     private static readonly string[] HoardFloorsetLabels = ["21–30 層", "31–40 層"];
-    private static readonly string[] FarmingDungeonLabels = ["朝聖交錯路", "死者宮殿", "天之御柱"];
+    private static readonly string[] OrthosStartLabels = ["第 1 層", "第 21 層"];
+    private static readonly string[] FarmingDungeonLabels = ["朝聖交錯路", "死者宮殿", "天之御柱", "正統優雷卡 beta"];
     private static readonly string[] FullSaveDeletionSlotLabels = ["第 1 槽", "第 2 槽"];
 
     private bool IsFixedFloorsetHoard => _configuration.Farming.DungeonId == 4 &&
@@ -45,6 +46,7 @@ internal partial class FsdEngine
         {
             1 => 1,
             2 => 2,
+            3 => 3,
             _ => 0
         };
         ImGui.BeginDisabled(running);
@@ -55,6 +57,7 @@ internal partial class FsdEngine
             {
                 1 => 1u,
                 2 => 2u,
+                3 => 3u,
                 _ => 4u
             };
             if (settings.DungeonId != 4)
@@ -91,6 +94,15 @@ internal partial class FsdEngine
             {
                 _fsfScenarioIndex = floor;
                 _configuration.NecromancerFsdScenarioIndex = floor;
+                _configuration.Save();
+            }
+        }
+        else if (settings.DungeonId == 3 && effectiveMode == FarmingMode.DeepProgression)
+        {
+            int start = settings.OrthosStartFloor == 21 ? 1 : 0;
+            if (ImGui.Combo("新存檔起始層##eoStart", ref start, OrthosStartLabels, OrthosStartLabels.Length))
+            {
+                settings.OrthosStartFloor = start == 0 ? 1 : 21;
                 _configuration.Save();
             }
         }
@@ -284,13 +296,13 @@ internal partial class FsdEngine
     private FsdFarmingRequest CreateSelectedFarmingRequest(FsdStartRequest request)
     {
         var settings = _configuration.Farming;
-        uint dungeonId = settings.DungeonId is 1 or 2 ? settings.DungeonId : 4u;
+        uint dungeonId = settings.DungeonId is 1 or 2 or 3 ? settings.DungeonId : 4u;
         var effectiveMode = settings.GetMode(dungeonId);
         var p = settings.GetPreferences(_configuration, effectiveMode);
         bool prepared = effectiveMode is FarmingMode.Aetherpool or FarmingMode.HoardDiscovery;
         int startFloor = effectiveMode switch
         {
-            FarmingMode.DeepProgression => 1,
+            FarmingMode.DeepProgression => dungeonId == 3 ? settings.OrthosStartFloor : 1,
             FarmingMode.NormalSummit => FarmingPlan.SummitStartFloor(dungeonId),
             _ => _fsfScenarioIndex == 0 ? 21 : 31
         };
@@ -534,7 +546,7 @@ internal partial class FsdEngine
         bool validDiagnosticStart = dungeonId switch
         {
             1 => diagnosticStartFloor is 1 or 51,
-            2 => diagnosticStartFloor is 1 or 21,
+            2 or 3 => diagnosticStartFloor is 1 or 21,
             _ => diagnosticStartFloor is 1 or 21 or 31 or 51 or 71
         };
         if (!hoardReview && diagnosticStartFloor is { } checkpoint && (mode != FarmingMode.DeepProgression ||

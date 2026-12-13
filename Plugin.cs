@@ -3,6 +3,7 @@ using Dalamud.Interface.Windowing;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 using DeepDungeon.Fsd.Dalamud;
+using DeepDungeon.Fsd.Dalamud.Runtime;
 using FFXIVClientStructs.Expansion;
 using OmenTools;
 using OmenTools.OmenService;
@@ -15,6 +16,11 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
     private readonly ICommandManager _commandManager;
     private readonly IFramework _framework;
     private readonly WindowSystem _windows = new(ProductIdentity.InternalName);
+    private readonly Configuration _configuration;
+    private readonly INewFolder3AccessGate _accessGate;
+    private readonly CommunityEvidenceCollector? _communityEvidenceCollector;
+    private readonly CommunityUsageTelemetryCollector? _usageTelemetryCollector;
+    private readonly CommunityLongRunLogCollector? _longRunLogCollector;
     private readonly FsdApplication _application;
     private readonly YAxisAdjustController _yAxis;
     private readonly DeepDungeonSpeedController _potdSpeed;
@@ -47,6 +53,9 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
         _commandManager = commandManager ?? throw new ArgumentNullException(nameof(commandManager));
         _framework = framework ?? throw new ArgumentNullException(nameof(framework));
 
+        CommunityEvidenceCollector? communityEvidenceCollector = null;
+        CommunityUsageTelemetryCollector? usageTelemetryCollector = null;
+        CommunityLongRunLogCollector? longRunLogCollector = null;
         FsdApplication? application = null;
         YAxisAdjustController? yAxis = null;
         DeepDungeonSpeedController? potdSpeed = null;
@@ -74,19 +83,80 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
                     .Disable<UseActionManager>());
             omenInitialized = true;
             nativeInteropInitialized = true;
-            ExpansionInterop.Initialize(sigScanner.SearchBase);
+            ExpansionInterop.Init(sigScanner.SearchBase, out var unresolvedAddresses);
+            if (unresolvedAddresses.Count != 0)
+                throw new InvalidOperationException($"Unresolved native addresses: {string.Join(", ", unresolvedAddresses)}");
 
             var savedConfiguration = pluginInterface.GetPluginConfig() as Configuration;
             var configuration = savedConfiguration ?? new Configuration();
             configuration.Initialize(pluginInterface);
+            _configuration = configuration;
             Directory.CreateDirectory(pluginInterface.GetPluginConfigDirectory());
+            DeleteLegacyRejectedUploads(pluginInterface.GetPluginConfigDirectory(), pluginLog);
+            _accessGate = NewFolder3BuildProfile.CreateAccessGate(pluginInterface, pluginLog);
 
             string hostVersion = typeof(Plugin).Assembly.GetName().Version?.ToString()
                 ?? throw new InvalidOperationException("Standalone host version is unavailable.");
-            var mapOptions = new DetailedMapHostOptions(
-                catalogBaseUri: null,
-                contributesAnonymousEvidence: false,
-                deleteCatalogsWhenDisabled: false);
+
+            NewFolder3BuildCapabilities capabilities = NewFolder3BuildProfile.Capabilities;
+            string? installationToken = null;
+            if (capabilities.CommunityEvidenceEndpoint != null ||
+                capabilities.UsageTelemetryEndpoint != null ||
+                capabilities.LongRunLogEndpoint != null)
+            {
+                installationToken =
+                    configuration.GetOrCreateCommunityEvidenceInstallationToken();
+            }
+
+            Func<bool> telemetryEnabled = () => configuration.CommunityTelemetryEnabled;
+            if (capabilities.CommunityEvidenceEndpoint is { } evidenceEndpoint)
+            {
+                communityEvidenceCollector = new CommunityEvidenceCollector(
+                    pluginInterface.GetPluginConfigDirectory(),
+                    installationToken
+                        ?? throw new InvalidOperationException(
+                            "Installation token is required for community evidence upload."),
+                    evidenceEndpoint,
+                    pluginLog,
+                    isEnabled: telemetryEnabled);
+            }
+            if (capabilities.UsageTelemetryEndpoint is { } telemetryEndpoint)
+            {
+                usageTelemetryCollector = new CommunityUsageTelemetryCollector(
+                    pluginInterface.GetPluginConfigDirectory(),
+                    installationToken
+                        ?? throw new InvalidOperationException(
+                            "Installation token is required for usage telemetry."),
+                    hostVersion,
+                    telemetryEndpoint,
+                    pluginLog,
+                    isEnabled: telemetryEnabled);
+            }
+            if (capabilities.LongRunLogEndpoint is { } longRunLogEndpoint)
+            {
+                longRunLogCollector = new CommunityLongRunLogCollector(
+                    pluginInterface.GetPluginConfigDirectory(),
+                    installationToken
+                        ?? throw new InvalidOperationException(
+                            "Installation token is required for long-run log upload."),
+                    hostVersion,
+                    longRunLogEndpoint,
+                    pluginLog,
+                    isEnabled: telemetryEnabled);
+            }
+
+            _communityEvidenceCollector = communityEvidenceCollector;
+            _usageTelemetryCollector = usageTelemetryCollector;
+            _longRunLogCollector = longRunLogCollector;
+
+            IRunTelemetryObserver? runTelemetryObserver =
+                usageTelemetryCollector != null && longRunLogCollector != null
+                    ? new CompositeRunTelemetryObserver(
+                        usageTelemetryCollector,
+                        longRunLogCollector)
+                    : usageTelemetryCollector ?? (IRunTelemetryObserver?)longRunLogCollector;
+
+            var mapOptions = NewFolder3BuildProfile.CreateDetailedMapHostOptions();
 
             // FsdApplication injects the shared Dalamud services required by FSD.
             var yAxisController = new YAxisAdjustController(configuration, objectTable, partyList, pluginLog);
@@ -115,6 +185,10 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
                 hostVersion,
                 mapOptions,
                 playerYOffsetProvider: () => yAxisController.ActualYOffset,
+                floorEvidenceObserver: _communityEvidenceCollector,
+                runTelemetryObserver: runTelemetryObserver,
+                tryAuthorizeFsdStart: _accessGate.TryAuthorizeFsdStart,
+                fsdStartDenialNoticeProvider: () => _accessGate.FsdStartDenialNotice,
                 movementSpeedProvider: _potdSpeed.GetNavigationMovementSpeed);
             _application = application;
 
@@ -158,7 +232,10 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
             RollBack(() => movement?.Dispose(), rollbackErrors);
             RollBack(() => potdSpeed?.Dispose(), rollbackErrors);
             RollBack(() => yAxis?.Dispose(), rollbackErrors);
-            RollBack(() => { if (nativeInteropInitialized) ExpansionInterop.Uninitialize(); }, rollbackErrors);
+            RollBack(() => communityEvidenceCollector?.Dispose(), rollbackErrors);
+            RollBack(() => usageTelemetryCollector?.Dispose(), rollbackErrors);
+            RollBack(() => longRunLogCollector?.Dispose(), rollbackErrors);
+            RollBack(() => { if (nativeInteropInitialized) ExpansionInterop.Uninit(); }, rollbackErrors);
             RollBack(() => { if (omenInitialized) DService.Uninit(); }, rollbackErrors);
 
             if (rollbackErrors.Count == 0)
@@ -166,6 +243,27 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
 
             rollbackErrors.Insert(0, startupError);
             throw new AggregateException("Standalone FSD startup and rollback both failed.", rollbackErrors);
+        }
+    }
+
+    private static void DeleteLegacyRejectedUploads(string configDirectory, IPluginLog log)
+    {
+        foreach (string spool in new[] { "DetailedMapEvidence", "UsageTelemetry", "LongRunLogs" })
+        {
+            string directory = Path.Combine(configDirectory, spool, "rejected");
+            if (!Directory.Exists(directory))
+                continue;
+            try
+            {
+                foreach (string file in Directory.EnumerateFiles(directory))
+                {
+                    try { File.Delete(file); }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                    { log.Warning(error, "Rejected upload could not be deleted: {FileName}", Path.GetFileName(file)); }
+                }
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            { log.Warning(error, "Rejected upload directory could not be cleaned: {Spool}", spool); }
         }
     }
 
@@ -193,10 +291,22 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
         if (connected)
             _application.Update(framework);
         _movement.Update(connected ? _application.CurrentDeepDungeonState : default);
-        _potdActionBlocker.Update(_application.Settings.Rotation.Provider, _application.IsRunActive, connected);
+        _potdActionBlocker.Update(_application.IsRunActive, connected);
         _yAxis.Update(connected ? _application.CurrentDeepDungeonState : default);
         _combatRecovery.Update(_application.IsRunActive, _application.CanRecoverCombat,
             _application.CanStartBossCombat, connected, _application.CurrentDeepDungeonState);
+        if (connected)
+        {
+            _communityEvidenceCollector?.ObserveRunState(
+                _application.IsRunActive,
+                _configuration.Fsd.UseDetailedMap,
+                _application.ActiveDetailedMapReleaseId);
+            _usageTelemetryCollector?.ObserveRunState(
+                _application.IsRunActive,
+                _configuration.Fsd.UseDetailedMap,
+                CommunityUsageTelemetryScenarios.MapScenarioIndex(
+                    _configuration.Fsd.NecromancerFsdScenarioIndex));
+        }
     }
 
     private void OnCommand(string command, string arguments)
@@ -225,7 +335,10 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
         _movement.Dispose();
         _potdSpeed.Dispose();
         _yAxis.Dispose();
-        ExpansionInterop.Uninitialize();
+        _communityEvidenceCollector?.Dispose();
+        _usageTelemetryCollector?.Dispose();
+        _longRunLogCollector?.Dispose();
+        ExpansionInterop.Uninit();
         DService.Uninit();
         _disposed = true;
     }

@@ -62,7 +62,7 @@ internal sealed class BossPullTimer
         if (!duty.IsValid || duty.IsTransitioning)
             return;
 
-        if (!duty.IsInDuty || duty.DungeonId is not (1 or 2 or 4) || duty.FloorKind != DeepDungeonFloorKind.Boss)
+        if (!duty.IsInDuty || duty.DungeonId is not (1 or 2 or 3 or 4) || duty.FloorKind != DeepDungeonFloorKind.Boss)
         {
             floor = null;
             return;

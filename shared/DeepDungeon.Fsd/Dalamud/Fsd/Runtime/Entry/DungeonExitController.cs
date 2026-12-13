@@ -1,3 +1,5 @@
+using MasterPlayer.MechanicRuntime;
+using Gameplay.Dalamud.World;
 using System.Numerics;
 using global::Dalamud.Utility;
 using DeepDungeon.Fsd.Core;
@@ -229,13 +231,12 @@ internal sealed class DungeonExitController(bool returnToEntrance, uint entrance
             return null;
         uint dungeon = context.Duty.DungeonId;
         int floor = context.Duty.Floor;
-        uint exitId = Potd200RewardPolicy.IsTerminal(dungeon, floor) ? Potd200RewardPolicy.ExitBaseId
-            : ResultAltarPolicy.TryGet(dungeon, floor, out var altar) && altar.Evidence == ResultAltarEvidence.NewExit
-                ? ResultAltarPolicy.ExitBaseId : 0;
-        if (exitId == 0) return null;
+        bool hasExit = TerminalRewardRoom.Find(dungeon, floor) == TerminalRewardRoom.Potd200 ||
+            ResultAltarPolicy.TryGet(dungeon, floor, out var altar) && altar.Evidence == ResultAltarEvidence.NewExit;
+        if (!hasExit) return null;
         foreach (var obj in Service.GameObjects)
             if (obj.ObjectKind == global::Dalamud.Game.ClientState.Objects.Enums.ObjectKind.EventObj &&
-                obj.BaseId == exitId && obj.IsTargetable) return obj;
+                obj.BaseId == ResultAltarPolicy.ExitBaseId && obj.IsTargetable) return obj;
         return null;
     }
 

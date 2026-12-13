@@ -1,4 +1,5 @@
 using System.Globalization;
+using Gameplay.Dalamud.Encounter;
 using System.Numerics;
 using System.Text.Json;
 using DeepDungeon.Fsd.Dalamud.Runtime.Navigation;
@@ -35,6 +36,7 @@ public sealed partial class FsdApplication
                             "/newfolderthree fsd status",
                             "/newfolderthree fsd los [y=<absolute world Y> | yOffset=<offset from normal ray origin>] (current target)",
                             "/newfolderthree fsd los hover=true|false (live sight and player cast-start log)",
+                            "/newfolderthree fsd los-map [enabled=true|false] (25 m around the selected target)",
                             "/newfolderthree fsd start",
                             "/newfolderthree fsd terrain-capture output=<directory> | enabled=false",
                             "/newfolderthree fsd terrain-export",
@@ -99,11 +101,14 @@ public sealed partial class FsdApplication
                             || !float.TryParse(parts[0], out var gx)
                             || !float.TryParse(parts[1], out var gz))
                             throw new ArgumentException("goto must be x,z or stop.");
+                        if (IsRunActive) throw new InvalidOperationException("FSD already owns navigation.");
+                        if (_encounters is not EncounterMechanicHost host)
+                            throw new InvalidOperationException("The encounter host does not provide navigation.");
                         result = new
                         {
                             ok = true,
                             navgoto = Coord.NavDebug.StartGoto(
-                                new System.Numerics.Vector3(gx, 0, gz)),
+                                new System.Numerics.Vector3(gx, 0, gz), host.Navigation),
                         };
                         break;
                     }
@@ -113,6 +118,13 @@ public sealed partial class FsdApplication
                 case "los":
                     result = InspectLineOfSight(ReadCommandOptions(args, "y", "y", "yOffset", "hover"));
                     break;
+                case "los-map":
+                {
+                    var options = ReadCommandOptions(args, null, "enabled");
+                    SetLosMapEnabled(ReadOptionalCommandBool(options, "enabled") ?? true);
+                    result = _losMap?.Status() ?? new { ok = true, enabled = false };
+                    break;
+                }
                 case "preflight":
                 {
                     var options = ReadCommandOptions(args, "startFloor", "startFloor");
@@ -209,6 +221,7 @@ public sealed partial class FsdApplication
     }
 
     private LosDebugOverlay? _losDebug;
+    private LosMapOverlay? _losMap;
 
     private object InspectLineOfSight(Dictionary<string, string> options)
     {

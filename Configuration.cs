@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Dalamud.Configuration;
 using Dalamud.Plugin;
 using DeepDungeon.Fsd.Runtime;
@@ -20,6 +21,8 @@ public sealed class Configuration : IPluginConfiguration, IFsdSettingsStore
     public bool PotdMaxAcceleration { get; set; }
     public bool PtKnockbackPreventionEnabled { get; set; } = true;
     public bool DeepDungeonForceMoveEnabled { get; set; } = true;
+    public bool CommunityTelemetryEnabled { get; set; } = true;
+    public string CommunityEvidenceInstallationToken { get; set; } = string.Empty;
 
     public void Initialize(IDalamudPluginInterface pluginInterface)
         => _pluginInterface = pluginInterface ?? throw new ArgumentNullException(nameof(pluginInterface));
@@ -43,4 +46,28 @@ public sealed class Configuration : IPluginConfiguration, IFsdSettingsStore
     public void SavePluginConfig()
         => (_pluginInterface ?? throw new InvalidOperationException("Standalone configuration is not initialized."))
             .SavePluginConfig(this);
+
+    public string GetOrCreateCommunityEvidenceInstallationToken()
+    {
+        if (IsLowerHex(CommunityEvidenceInstallationToken, 32))
+            return CommunityEvidenceInstallationToken;
+
+        CommunityEvidenceInstallationToken =
+            Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+        (_pluginInterface ?? throw new InvalidOperationException("Standalone configuration is not initialized."))
+            .SavePluginConfig(this);
+        return CommunityEvidenceInstallationToken;
+    }
+
+    private static bool IsLowerHex(string value, int expectedLength)
+    {
+        if (value.Length != expectedLength)
+            return false;
+        foreach (char character in value)
+        {
+            if (character is not (>= '0' and <= '9') and not (>= 'a' and <= 'f'))
+                return false;
+        }
+        return true;
+    }
 }

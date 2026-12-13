@@ -31,8 +31,6 @@ namespace DeepDungeon.Fsd.Dalamud
             if (!TryAuthorizeOutsideDutyOperation(OutsideDutyOperation.StartOrEnter, out error))
                 return false;
 
-            if (!TryValidateRotation(out error))
-                return false;
 
             EnsureGeneralAssists();
             if (_dutyState == null)
@@ -82,7 +80,6 @@ namespace DeepDungeon.Fsd.Dalamud
                 return false;
             }
             if (_ddHost.FsdActive)
-                UpdateCompanionControls();
             if (_ddHost.FsdActive)
             {
                 error = string.Empty;

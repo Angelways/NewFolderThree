@@ -82,8 +82,6 @@ internal partial class FsdEngine
             error = HostDeniedFsdStartError;
             return false;
         }
-        if (!TryValidateRotation(out error))
-            return false;
         if (Service.LocalPlayer?.ClassJob.RowId is not (23 or 31 or 38))
         {
             error = "死宮／天宮死靈術士（成就）模式僅支援機工士、吟遊詩人、舞者。";
@@ -166,7 +164,6 @@ internal partial class FsdEngine
 
         if (_ddHost.FsdActive)
         {
-            UpdateCompanionControls();
             error = string.Empty;
             return true;
         }

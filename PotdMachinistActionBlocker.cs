@@ -60,9 +60,9 @@ internal sealed unsafe class PotdMachinistActionBlocker : IDisposable
         }
     }
 
-    public void Update(FsdRotationProvider provider, bool runActive, bool connected)
+    public void Update(bool runActive, bool connected)
     {
-        bool useRsr = provider == FsdRotationProvider.RotationSolverReborn;
+        bool useRsr = _commands.Commands.ContainsKey("/rsr");
         _useNativeBlock = !useRsr;
         ReadFloor();
 
