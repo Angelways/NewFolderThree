@@ -101,16 +101,18 @@ internal sealed class AetherpoolGripExchangeFlow : IDisposable
         {
             if (!_receipt.Pending) return Fail("出現非預期確認視窗。");
             if (_receipt.ConfirmationSent) return false;
+            var yesButton = ((AddonSelectYesno*)yesno)->YesButton;
+            if (yesButton == null || !yesButton->IsEnabled) return false;
             if (!DeepDungeonUi.TryGetConfirmationPromptText(yesno, out string prompt, out _) ||
                 !AetherpoolExchangePolicy.IsCraftConfirmation(prompt)) return Fail("無法核驗製作確認文字。");
-            if (!_receipt.ConfirmOnce() || !DeepDungeonUi.Fire(yesno, 0)) return Fail("無法送出製作確認。");
+            if (!_receipt.ConfirmOnce() || !DispatchSelectYesnoEvent(yesno)) return Fail("無法送出製作確認。");
             _lastProgress = now;
             _nextAction = now.AddMilliseconds(350);
             return false;
         }
         if (talkVisible)
         {
-            if (!DeepDungeonUi.Fire(talk, 0)) return Fail("無法推進 NPC 對話。");
+            if (!DispatchTalkClickEvent(talk)) return Fail("無法推進 NPC 對話。");
             _nextAction = now.AddMilliseconds(350);
             _lastProgress = now;
             return false;
@@ -189,6 +191,44 @@ internal sealed class AetherpoolGripExchangeFlow : IDisposable
         ctx.StatusLine = status;
         _nextAction = now.AddMilliseconds(1200);
         return false;
+    }
+
+    private static unsafe bool DispatchTalkClickEvent(AtkUnitBase* talk)
+    {
+        if (talk == null || !talk->IsVisible || !talk->IsReady || talk->UldManager.LoadedState != AtkLoadState.Loaded) return false;
+        var stage = AtkStage.Instance();
+        if (stage == null) return DeepDungeonUi.Fire(talk, 0);
+        var evt = stackalloc AtkEvent[1]
+        {
+            new()
+            {
+                Listener = (AtkEventListener*)talk,
+                State = new() { StateFlags = (AtkEventStateFlags)132 },
+                Target = &stage->AtkEventTarget
+            }
+        };
+        var data = stackalloc AtkEventData[1];
+        talk->ReceiveEvent(AtkEventType.MouseClick, 0, evt, data);
+        return true;
+    }
+
+    private static unsafe bool DispatchSelectYesnoEvent(AtkUnitBase* yesno)
+    {
+        if (yesno == null || !yesno->IsVisible || !yesno->IsReady || yesno->UldManager.LoadedState != AtkLoadState.Loaded) return false;
+        var yesButton = ((AddonSelectYesno*)yesno)->YesButton;
+        if (yesButton != null && yesButton->IsEnabled && yesButton->AtkComponentBase.OwnerNode != null)
+        {
+            var evt = yesButton->AtkComponentBase.OwnerNode->AtkResNode.AtkEventManager.Event;
+            for (int i = 0; evt != null && i < 64; i++, evt = evt->NextEvent)
+            {
+                if (evt->State.EventType == AtkEventType.ButtonClick)
+                {
+                    yesno->ReceiveEvent(evt->State.EventType, (int)evt->Param, evt);
+                    return true;
+                }
+            }
+        }
+        return DeepDungeonUi.Fire(yesno, 0);
     }
 
     private static unsafe bool TryReadMenu(out string[] options)

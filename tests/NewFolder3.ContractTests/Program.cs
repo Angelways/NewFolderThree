@@ -831,6 +831,26 @@ internal static class Program
                store.TryGet(42, 3, now.AddSeconds(2), out var after) && after.Weapon == 45 && after.Armor == 50,
             "Confirmed craft must deduct 10 from both weapon and armor.");
 
+        var receipt = new GripCraftReceipt();
+        receipt.Begin(10, now);
+        Assert(receipt.ConfirmOnce() && receipt.Observe(11, now.AddSeconds(1), out bool normalDone, out var normalErr) &&
+               normalDone && normalErr == "" && !receipt.Pending && !receipt.ConfirmationSent,
+            "Standard grip craft confirmation must complete on +1 inventory delta.");
+
+        receipt.Begin(11, now);
+        Assert(receipt.Observe(12, now.AddMilliseconds(250), out bool autoDone, out var autoErr) &&
+               autoDone && autoErr == "" && !receipt.Pending,
+            "A +1 inventory delta while pending must succeed even when YesAlready/TextAdvance confirmed SelectYesno first.");
+
+        receipt.Begin(12, now);
+        Assert(!receipt.Observe(14, now.AddSeconds(1), out _, out var jumpErr) && jumpErr.Length > 0,
+            "An unexpected +2 inventory jump must still be rejected.");
+
+        var decReceipt = new GripCraftReceipt();
+        decReceipt.Begin(12, now);
+        Assert(!decReceipt.Observe(11, now.AddSeconds(1), out _, out var decErr) && decErr.Length > 0,
+            "A negative inventory delta during craft must still be rejected.");
+
         var frailtyReserve = new HohRelicFrailtyReserve();
         Assert(!frailtyReserve.Observe(21, 1) && !frailtyReserve.Observe(21, 2) &&
                frailtyReserve.Observe(22, 2) && !frailtyReserve.Observe(22, 1),

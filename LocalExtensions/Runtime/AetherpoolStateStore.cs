@@ -106,8 +106,16 @@ public sealed class GripCraftReceipt
         int delta = inventory - _baseline;
         if (delta != 0)
         {
-            if (!ConfirmationSent || delta != 1) { error = "背包數量出現無法歸屬本次製作的變動。"; return false; }
+            // External helpers (e.g. YesAlready / TextAdvance) or manual clicks can confirm
+            // the NPC's SelectYesno before our flow finishes its UI stability delay.
+            // A +1 gain while our craft request is pending still belongs to this craft.
+            if (delta != 1)
+            {
+                error = $"背包數量出現無法歸屬本次製作的變動（變化 {delta:+#;-#;0}）。";
+                return false;
+            }
             Pending = false;
+            ConfirmationSent = false;
             completed = true;
             return true;
         }
