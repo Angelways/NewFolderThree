@@ -280,11 +280,12 @@ internal sealed class DungeonEntryController : IDisposable
             if (_dispatch.Pending is { } pending) SetStatus($"已與入口 NPC 互動，等待{pending.Expected}。");
             return;
         }
-        bool sent = NpcInteractionGuard.TryInteract(_dungeon.NpcDataId, "PT entry", out var status);
-        // Opening the NPC dialog is safe to retry when the game still
-        // presents a targetable NPC and no active entry UI or queue.
-        _dispatch.RecordDispatch(now);
-        if (sent) _lastNativeRequestAt = now;
+        if (NpcInteractionGuard.TryInteract(_dungeon.NpcDataId, _dungeon.Name, out var status, requireFacing: true))
+        {
+            // Turning alone must not start the interaction retry timer.
+            _dispatch.RecordDispatch(now);
+            _lastNativeRequestAt = now;
+        }
         SetStatus(status);
     }
 

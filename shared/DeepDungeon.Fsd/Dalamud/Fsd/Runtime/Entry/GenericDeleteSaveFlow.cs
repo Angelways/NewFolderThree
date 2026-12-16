@@ -295,7 +295,7 @@ namespace DeepDungeon.Fsd.Dalamud.Runtime.Entry
 				}
 
 				_npcNavHelper?.Cancel();
-				if (!NpcInteractionGuard.TryInteract(_dungeon.NpcDataId, $"{_dungeon.Name} Del", out var status))
+				if (!NpcInteractionGuard.TryInteract(_dungeon.NpcDataId, $"{_dungeon.Name} Del", out var status, requireFacing: true))
 				{
 					_lastNpcNotFound = DateTime.Now;
 					SetStatus(status);

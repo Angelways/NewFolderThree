@@ -42,6 +42,7 @@ internal static class Program
         passed += Run("eureka-orthos-travel-and-job-policy", TestEurekaOrthosTravelAndJobPolicy);
         passed += Run("hoard-hazard-avoidance-priority", TestHoardHazardAvoidancePriority);
         passed += Run("potion-continuous-low-hp", TestContinuingLowHp);
+        passed += Run("entrance-npc-facing", TestEntranceFacing);
         passed += Run("entrance-before-npc-work", TestEntranceBeforeNpcWork);
         passed += Run("live-potion-threshold", TestLivePotionThreshold);
         passed += Run("orthos-60-swipe-replay", TestOrthosSwipeTiming);
@@ -138,6 +139,38 @@ internal static class Program
             Assert(!Travel(Decide(false, false, 0)) && !Travel(Decide(true, true, id))
                 && !Travel(Decide(true, true, id + 1)), "No travel during loading, attachment or conflict.");
         }
+    }
+
+
+    private static void TestEntranceFacing()
+    {
+        static float Rad(float degrees) => degrees * MathF.PI / 180;
+        foreach (var dungeon in DungeonCatalog.All)
+        {
+            var npc = dungeon.EntrancePosition;
+            foreach (var (offset, angle) in new (Vector3, float)[]
+                { (Vector3.UnitX, 90), (-Vector3.UnitX, -90), (Vector3.UnitZ, 0), (-Vector3.UnitZ, 180) })
+            {
+                var player = npc - offset + Vector3.UnitY;
+                float back = Rad(angle + 180);
+                Assert(EntranceFacingPolicy.Decide(player, back, npc, out float turn) == EntranceFacingAction.Turn &&
+                    MathF.Abs(MathF.IEEERemainder(turn - Rad(angle), MathF.Tau)) < .001f,
+                    $"Dungeon {dungeon.DungeonId} should turn toward the entrance NPC.");
+                Assert(EntranceFacingPolicy.Decide(player, back, npc, out _) == EntranceFacingAction.Turn &&
+                    EntranceFacingPolicy.Decide(player, turn, npc, out _) == EntranceFacingAction.Interact,
+                    "A turn request cannot stand in for observed alignment.");
+                Assert(EntranceFacingPolicy.Decide(player, turn, npc - 2 * offset, out _) == EntranceFacingAction.Turn,
+                    "Recheck the current NPC position on every attempt.");
+            }
+        }
+        var origin = Vector3.Zero;
+        Assert(EntranceFacingPolicy.Decide(origin, Rad(-179), new(.02f, 0, -1), out _) == EntranceFacingAction.Interact &&
+            EntranceFacingPolicy.Decide(origin, Rad(6), Vector3.UnitZ, out _) == EntranceFacingAction.Turn,
+            "Use the shortest angle across the +/- pi boundary and respect tolerance.");
+        Assert(EntranceFacingPolicy.Decide(origin, 0, Vector3.UnitY, out _) == EntranceFacingAction.Wait &&
+            EntranceFacingPolicy.Decide(origin, float.NaN, Vector3.UnitX, out _) == EntranceFacingAction.Wait &&
+            EntranceFacingPolicy.Decide(origin, 0, new(float.NaN, 0, 1), out _) == EntranceFacingAction.Wait,
+            "Invalid position, rotation or absent horizontal direction cannot authorize interaction.");
     }
 
 

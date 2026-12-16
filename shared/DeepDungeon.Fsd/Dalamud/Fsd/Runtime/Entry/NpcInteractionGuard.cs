@@ -1,6 +1,7 @@
 using PreEcho;
 using DeepDungeon.Fsd.Core;
-using System.Numerics;
+using NativeActionManager = FFXIVClientStructs.FFXIV.Client.Game.ActionManager;
+using NativeGameObject = FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject;
 using global::Dalamud.Game.ClientState.Objects.Types;
 using FFXIVClientStructs.FFXIV.Client.Game.Control;
 
@@ -11,7 +12,7 @@ namespace DeepDungeon.Fsd.Dalamud.Runtime.Entry
 		public static readonly NavigationRange InteractionRange = new(5.5f, NavigationDistanceMetric.Spatial);
         public static float MaxInteractDistance => InteractionRange.Radius;
 
-		public static unsafe bool TryInteract(uint baseId, string statusPrefix, out string status)
+		public static unsafe bool TryInteract(uint baseId, string statusPrefix, out string status, bool requireFacing = false)
 		{
 			status = $"{statusPrefix}: locating NPC";
 			var npc = FindByBaseId(baseId);
@@ -42,12 +43,40 @@ namespace DeepDungeon.Fsd.Dalamud.Runtime.Entry
 				return false;
 			}
 
-			if (ts->Target == null || ts->Target->BaseId != baseId)
+			if (requireFacing)
 			{
-				ts->Target = (FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject*)npc.Address;
+				if (!npc.IsTargetable || player.IsDead || player.IsCasting)
+				{
+					status = "等待角色與入口 NPC 可互動。";
+					return false;
+				}
+
+				var point = npc.Position;
+				var action = EntranceFacingPolicy.Decide(player.Position, player.Rotation, point, out float desired);
+				if (action == EntranceFacingAction.Wait)
+				{
+					status = "等待確認入口 NPC 的方向。";
+					return false;
+				}
+				if (action == EntranceFacingAction.Turn)
+				{
+					var manager = NativeActionManager.Instance();
+					if (manager != null)
+					{
+						manager->AutoFaceTargetPosition(&point);
+						((NativeGameObject*)player.Address)->SetRotation(desired);
+					}
+					// Re-read the live rotation and NPC on the next update before interacting.
+					status = "正在面向入口 NPC，等待確認方向。";
+					return false;
+				}
 			}
 
-			ts->InteractWithObject((FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject*)npc.Address);
+			var target = (NativeGameObject*)npc.Address;
+			if (ts->Target != target)
+				ts->Target = target;
+
+			ts->InteractWithObject(target);
 			status = $"{statusPrefix}: interacted with NPC";
 			return true;
 		}
