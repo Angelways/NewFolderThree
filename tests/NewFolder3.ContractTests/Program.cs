@@ -42,6 +42,9 @@ internal static class Program
         passed += Run("eureka-orthos-travel-and-job-policy", TestEurekaOrthosTravelAndJobPolicy);
         passed += Run("hoard-hazard-avoidance-priority", TestHoardHazardAvoidancePriority);
         passed += Run("potion-continuous-low-hp", TestContinuingLowHp);
+        passed += Run("entrance-before-npc-work", TestEntranceBeforeNpcWork);
+        passed += Run("live-potion-threshold", TestLivePotionThreshold);
+        passed += Run("orthos-60-swipe-replay", TestOrthosSwipeTiming);
         passed += Run("orthos-hoard-mode", TestOrthosHoard);
         passed += Run("orthos-item-budget", TestOrthosBudget);
         passed += Run("orthos-stock-and-boss-reserve", TestOrthosClone);
@@ -49,6 +52,94 @@ internal static class Program
         Console.WriteLine($"NewFolderThree contract tests: {passed} passed");
         return 0;
     }
+
+    private static void TestOrthosSwipeTiming()
+    {
+        // EO 60, 2026-12-16. Two patterns straddling a raise. Both delivered zero animation locks.
+        Replay([-102.02f, 77.97f, 167.98f, -12.02f, -12.02f, 167.98f, 77.97f, -102.02f],
+            [31872, 31871, 31870, 31868, 31870], 0,
+            new() { [2] = new(-598.49f, -299.06f), [5] = new(-599.97f, -298.51f) });
+        float[] pattern = [1.32f, -178.68f, -88.67f, 91.32f, 1.32f, -178.68f, -88.67f, 91.32f];
+        uint[] hits = [31872, 31871, 31870, 31869, 31870, 31871, 31870, 31868];
+        Replay(pattern, hits, 0, new() { [4] = new(-588.4f, -290.1f), [8] = new(-593.1f, -305.8f) });
+        Replay(pattern, hits, 2.1f, new(), late: true);
+
+        static void Replay(float[] angles, uint[] hits, float animationLock, Dictionary<int, WPos> unsafePoints, bool late = false)
+        {
+            var context = new EncounterContext();
+            var actors = new EncounterActors();
+            Vector3 center = new(-600, 0, -300.008f);
+            actors.Add(new(1, 0) { IsAlly = true, InCombat = true });
+            actors.Add(new(2, 0x3DA1) { IsTargetable = true, InCombat = true, Position = center });
+            var start = DateTime.UnixEpoch;
+            void Frame(DateTime now, params EncounterEvent[] events) =>
+                context.Update(new(now, 1104, 902, 1, 2, [1], actors) { Events = events });
+            Frame(start, new EncounterCastStarted(2, new(31872, 2, center, 0, 10.5f) { IsSpell = true }));
+            for (int i = 0; i < angles.Length; i++)
+            {
+                ulong helper = (ulong)(10 + i);
+                actors.Add(new(helper, 0x233C) { Position = center });
+                Frame(start.AddSeconds(1.1 + 1.23 * i), new EncounterCastStarted(helper,
+                    new(31867, helper, center, angles[i] * MathF.PI / 180, .7f) { IsSpell = true }));
+            }
+
+            var now = start.AddSeconds(10.8);
+            for (int i = 0; i < hits.Length; ++i)
+            {
+                var remaining = context.Capture()!.Hazards;
+                Assert(remaining.Length == 8 - i && remaining[0].SourceId == (ulong)(10 + i),
+                    $"Preview order before swipe {i + 1}.");
+                if (unsafePoints.TryGetValue(i + 1, out var point))
+                    Assert(remaining[0].Shape.Distance(point) < 0, $"Replay hit {i + 1} must be unsafe.");
+                if (late && i == 0) Frame(now.AddSeconds(.4));
+                var observed = late && i == 0 ? now.AddSeconds(.45) : now;
+                Frame(observed, new ActionResolution(2, hits[i], 1, []) { ReceivedAt = now, AnimationLock = animationLock });
+                Frame(observed.AddMilliseconds(30));
+                remaining = context.Capture()!.Hazards;
+                Assert(remaining.Length == 7 - i, $"Exactly one preview consumed for swipe {i + 1}.");
+                for (int j = 0; j < remaining.Length; ++j)
+                    Assert(Math.Abs((remaining[j].Activation - now).TotalSeconds - 2.1 * (j + 1)) < .001,
+                        $"Swipe {i + j + 2} must retain its interval with lock {animationLock}.");
+                now = now.AddSeconds(2.06);
+            }
+        }
+    }
+
+
+    private static void TestLivePotionThreshold()
+    {
+        var p = new RecoveryPotionPolicy();
+        bool Use(long time, int limit, bool active = false, bool casting = false) =>
+            p.ShouldCheck(time, limit) && p.Due(time, 60, 100, limit, false, active, casting);
+        Assert(!Use(0, 50) && Use(1, 70) && !Use(2, 60), "Live edits with unchanged HP.");
+        Assert(Use(3, 80), "New threshold qualifies.");
+        p.CooldownObserved(3);
+        Assert(!Use(4, 80) && Use(5, 85), "Edit rechecks readiness without a 100 ms stall.");
+        p.Attempted(5, true);
+        Assert(!Use(6, 90) && !Use(1005, 90, true) && !Use(1006, 91, casting: true) && Use(1007, 91),
+            "Edits respect action locks, active recovery and casting.");
+    }
+
+
+    private static void TestEntranceBeforeNpcWork()
+    {
+        foreach (var dungeon in DungeonCatalog.All)
+        {
+            uint id = dungeon.DutyDungeonId;
+            Assert(dungeon.NpcDataId != 0 && dungeon.AetheryteId != 0 && dungeon.TerritoryIdOutside != 0,
+                $"Dungeon {id} requires a travel destination.");
+            FarmingEntryAction Decide(bool ready, bool inside, uint observed) =>
+                FarmingEntryPolicy.Decide(new(ready, inside, observed, 1), id, 1, 0).Action;
+            bool Travel(FarmingEntryAction action, bool reading = false, bool exchanging = false) =>
+                FarmingEntryPolicy.NeedsTravel(action, dungeon.AetheryteId, reading, exchanging);
+            var outside = Decide(true, false, 0);
+            Assert(Travel(outside) && !Travel(outside, reading: true) && !Travel(outside, exchanging: true)
+                && Travel(outside), "Travel before NPC work and after exchange, never during dialogs.");
+            Assert(!Travel(Decide(false, false, 0)) && !Travel(Decide(true, true, id))
+                && !Travel(Decide(true, true, id + 1)), "No travel during loading, attachment or conflict.");
+        }
+    }
+
 
     private static void TestContinuingLowHp()
     {

@@ -10,7 +10,7 @@ internal sealed class RecoveryPotionHelper(FsdSettings configuration)
 {
     private readonly RecoveryPotionPolicy _policy = new();
     private long _nextDiagnostic;
-    private long _nextReadyCheck;
+    private long _retryAfterError;
 
     public void Update(in DeepDungeonStateSnapshot state)
     {
@@ -18,7 +18,8 @@ internal sealed class RecoveryPotionHelper(FsdSettings configuration)
         long now = Environment.TickCount64;
         try
         {
-            if (now < _nextReadyCheck || PreEcho.MechanicExecutionState.ActionsBlocked ||
+            int threshold = configuration.RecoveryPotionHpThresholdPercent;
+            if (now < _retryAfterError || !_policy.ShouldCheck(now, threshold) || PreEcho.MechanicExecutionState.ActionsBlocked ||
                 Service.Condition[ConditionFlag.BetweenAreas] || Service.Condition[ConditionFlag.BetweenAreas51] ||
                 Service.LocalPlayer is not { IsDead: false } player) return;
 
@@ -31,13 +32,13 @@ internal sealed class RecoveryPotionHelper(FsdSettings configuration)
             }
             bool maintain = dark && state is { IsInDuty: true, DungeonId: 4, Floor: 99 } &&
                 Service.Condition[ConditionFlag.InCombat];
-            if (!_policy.Due(now, player.CurrentHp, player.MaxHp, configuration.RecoveryPotionHpThresholdPercent,
+            if (!_policy.Due(now, player.CurrentHp, player.MaxHp, threshold,
                 maintain, recovering, player.IsCasting || Service.Condition[ConditionFlag.Casting])) return;
             if (!DeepDungeonHelper.TryGetRecoveryPotionForCurrentDungeon(out uint id, out _)) return;
 
             if (!FsdItemExecutor.IsItemReady(id))
             {
-                _nextReadyCheck = now + 100;
+                _policy.CooldownObserved(now);
                 if (now >= _nextDiagnostic)
                 {
                     _nextDiagnostic = now + 5000;
@@ -55,7 +56,7 @@ internal sealed class RecoveryPotionHelper(FsdSettings configuration)
         }
         catch (Exception ex)
         {
-            _nextReadyCheck = now + 200;
+            _retryAfterError = now + 200;
             if (now < _nextDiagnostic) return;
             _nextDiagnostic = now + 5000;
             Service.Log.Warning(ex, "[RecoveryPotion] Could not evaluate potion use, will retry.");

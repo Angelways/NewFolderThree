@@ -216,7 +216,9 @@ internal sealed class OrthosMinotaur() : OrthosEncounter(new(-600, -300), new Ar
 
         // Resynchronize on each receipt. A late packet may arrive after the
         // resolved preview expired, so never pop the next cone by index.
-        var next = (hit.ReceivedAt == default ? at : hit.ReceivedAt).AddSeconds(hit.AnimationLock);
+        // The action lock can be zero even for a full eight-swipe sequence.
+        // Scheduling the next cone at receipt time makes it expire one swipe early.
+        var next = (hit.ReceivedAt == default ? at : hit.ReceivedAt).AddSeconds(SwipeInterval);
         int index = 0;
         for (int i = 0; i < Predictions.Count; ++i)
         {

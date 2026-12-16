@@ -557,15 +557,16 @@ namespace DeepDungeon.Fsd.Dalamud
 				_configuration.Save();
 			}
 
+            ImGui.EndDisabled();
+
 			var hpThreshold = _configuration.RecoveryPotionHpThresholdPercent;
-			if (ImGui.SliderInt("血量閾值 (%)", ref hpThreshold, 1, 99))
+			if (ImGui.SliderInt("血量閾值 (%)", ref hpThreshold, 1, 99, "%d", ImGuiSliderFlags.AlwaysClamp))
 			{
 				_configuration.RecoveryPotionHpThresholdPercent = hpThreshold;
 				_configuration.Save();
 			}
 
-			ImGui.TextDisabled($"血量持續低於 {hpThreshold}% 時，冷卻結束且可用時自動補用目前迷宮的恢復藥劑");
-            ImGui.EndDisabled();
+			ImGui.TextDisabled($"執行中調整立即生效。血量低於 {hpThreshold}% 且恢復藥劑可用時自動補用。");
 		}
 		
 		private void DrawDeepDungeonOverlayToggles()

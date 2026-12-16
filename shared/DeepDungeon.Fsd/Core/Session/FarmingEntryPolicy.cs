@@ -10,6 +10,12 @@ public readonly record struct FarmingEntryDecision(FarmingEntryAction Action, st
 /// <summary>Select entry or attachment before this attempt has an active entry controller.</summary>
 public static class FarmingEntryPolicy
 {
+    // Reach the entrance before opening either NPC workflow. Once one owns its
+    // dialog or navigation, let it finish before routing back to the entrance.
+    public static bool NeedsTravel(FarmingEntryAction action, uint aetheryteId,
+        bool readingSecondSave, bool exchangingGrip) =>
+        action == FarmingEntryAction.Enter && aetheryteId != 0 && !readingSecondSave && !exchangingGrip;
+
     public static FarmingEntryDecision Decide(in FarmingEntryFacts facts, uint dungeonId, int entryFloor, int ownedSlot)
     {
         if (!facts.Ready || facts.InDuty && facts.Floor <= 0)

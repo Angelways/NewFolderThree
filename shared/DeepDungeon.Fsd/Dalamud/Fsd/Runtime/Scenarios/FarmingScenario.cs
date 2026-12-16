@@ -149,8 +149,6 @@ internal sealed partial class FarmingScenario(FarmingSession session,
             _complete = true;
             return;
         }
-        if (!_entered && session.PendingSecondSlot.HasValue && !PrepareSecondSave(ctx, framework)) return;
-        if (!_entered && !TryInitialGripExchange(ctx, framework)) return;
         if (!_entered && !TryEnterDuty(ctx, framework)) return;
         if (ctx.Duty.StateReadFailed || ctx.Duty.IsTransitioning || DutyState.IsClientTransitioning)
         {
@@ -418,12 +416,22 @@ internal sealed partial class FarmingScenario(FarmingSession session,
                 if (_entranceTravel == null) ctx.StatusLine = decision.Reason;
                 return false;
             }
-            if (decision.Action == FarmingEntryAction.Enter && _dungeon.AetheryteId != 0)
+            if (FarmingEntryPolicy.NeedsTravel(decision.Action, _dungeon.AetheryteId,
+                session.PendingSecondSlot.HasValue && _secondReader != null, _gripFlow != null))
             {
                 _entranceTravel ??= new(_dungeon, ctx);
                 if (!_entranceTravel.Update()) return false;
                 _entranceTravel.Dispose();
                 _entranceTravel = null;
+            }
+
+            if (decision.Action == FarmingEntryAction.Enter)
+            {
+                if (session.PendingSecondSlot.HasValue && !PrepareSecondSave(ctx, framework)) return false;
+                bool returningFromExchange = _gripFlow != null;
+                if (!TryInitialGripExchange(ctx, framework)) return false;
+                // The exchange NPC may be outside the entry NPC's interaction range.
+                if (returningFromExchange) return false;
             }
 
             ctx.RecordDiagnostic?.Invoke("farming-entry-observed", new
