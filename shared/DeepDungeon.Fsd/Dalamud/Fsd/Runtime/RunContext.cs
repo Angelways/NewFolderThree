@@ -18,7 +18,7 @@ namespace DeepDungeon.Fsd.Dalamud.Runtime
 	public sealed class RunContext : IDisposable
 	{
 		public readonly FsdSettings Configuration;
-        public readonly MasterPlayer.MechanicRuntime.IEncounterSource Encounters;
+        public readonly PreEcho.IEncounterSource Encounters;
 		public readonly CancellationTokenSource CancellationSource;
 
 		// Services
@@ -33,7 +33,6 @@ namespace DeepDungeon.Fsd.Dalamud.Runtime
 		/// facts, work completion truth and the observed collection rate.</summary>
 		internal RunKnowledge Knowledge { get; } = new();
 		internal readonly CombatAssistPolicy CombatAssist;
-        internal ulong? ClearingTargetId { get; set; }
         internal DeepDungeon.Fsd.Core.FarmingPlan? FarmingPlan;
         internal Action<string, object>? RecordDiagnostic;
         internal long CombatPreparationSequence { get; private set; }
@@ -54,6 +53,7 @@ namespace DeepDungeon.Fsd.Dalamud.Runtime
         }
         internal bool HarvestComplete;
         internal bool TerminalRewardsRequired;
+        internal int AttachedOrthosFloor;
         internal bool TerminalRoomObserved;
         internal bool TerminalReviewRequested;
         internal bool TerminalStayRequested;
@@ -75,7 +75,7 @@ namespace DeepDungeon.Fsd.Dalamud.Runtime
 		private readonly Dictionary<ulong, DateTime> _suppressedCombatTargets = new();
 
 	internal RunContext(
-        MasterPlayer.MechanicRuntime.IEncounterSource encounterSource,
+        PreEcho.IEncounterSource encounterSource,
 		FsdSettings configuration,
 		DutyState dutyState,
 		DetailedMapRunSnapshot detailedMap)
@@ -114,11 +114,6 @@ namespace DeepDungeon.Fsd.Dalamud.Runtime
     // Existing hate is an obligation, even for a mob we would not voluntarily pull.
     internal bool IsNewCombatTargetAllowed(IBattleChara target) =>
         !IsPullExcluded(target) || Floor.EnemyChaseHelper.IsAggroedToPlayer(target.GameObjectId);
-
-    // Never start a heavy pull from a chest route or a blocked chase target's sight fallback.
-    internal bool IsAttackTargetAllowed(IBattleChara target, bool inCombat) =>
-        !IsCombatTargetSuppressed(target.GameObjectId) && IsNewCombatTargetAllowed(target) &&
-        (inCombat || !OrthosPull.IsHeavy(target.NameId) || ClearingTargetId == target.GameObjectId);
 
 	public void Cancel()
 	{

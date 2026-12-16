@@ -6,6 +6,9 @@ public static class DeepDungeonMovementPolicy
         duty is { IsValid: true, IsInDeepDungeonTerritory: true, IsInDuty: true,
             IsTransitioning: false, DungeonId: > 0, Floor: > 0 };
 
+    public static bool CanForceMove(in DeepDungeonStateSnapshot duty) =>
+        IsPlayable(duty) && duty.DungeonId is 1 or 2 or 4;
+
     public static bool CanPreventKnockback(in DeepDungeonStateSnapshot duty) =>
         IsPlayable(duty) && duty is { DungeonId: 4, Floor: >= 71 and <= 99 };
 

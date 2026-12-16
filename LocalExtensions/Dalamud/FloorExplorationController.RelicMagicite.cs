@@ -26,7 +26,7 @@ internal sealed partial class FloorExplorationController
     {
         if (!UsesLocalRelicMagicite(dd) || stone is < 1 or > 4) return;
         RelicMagiciteCooldown.ObserveRequestOrConfirmation(DateTime.UtcNow);
-        RecordReplayEvent("local-relic-magicite-requested", new
+        RecordReplayEvent?.Invoke("local-relic-magicite-requested", new
         { floor = Floor, stone, nextRequestAtUtc = RelicMagiciteCooldown.NextRequestAtUtc });
     }
 

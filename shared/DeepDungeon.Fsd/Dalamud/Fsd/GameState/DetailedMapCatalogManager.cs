@@ -303,7 +303,9 @@ internal sealed partial class DetailedMapCatalogManager : IDisposable
         EnsureScenarioLoaded(scenarioKey);
         CompleteCatalogCheck(useDetailedMap, scenarioKey);
 
-        if (!useDetailedMap || !IsSupportedScenario(scenarioKey))
+        if (!useDetailedMap || !IsSupportedScenario(scenarioKey) ||
+            scenarioKey == DetailedMapScenarioCatalog.EurekaOrthos21To30.Key &&
+            _currentCatalog?.ScenarioKey != scenarioKey)
         {
             snapshot = new DetailedMapRunSnapshot(
                 DetailedMapRuntimePolicy.PalantirOnly,

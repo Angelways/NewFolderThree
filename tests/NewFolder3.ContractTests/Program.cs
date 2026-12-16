@@ -4,8 +4,8 @@ using DeepDungeon.Fsd.Core;
 using DeepDungeon.Fsd.Dalamud;
 using DeepDungeon.Fsd.Dalamud.GameState;
 using DeepDungeon.Fsd.Runtime;
-using DeepDungeon.MechanicGeometry;
-using MasterPlayer.MechanicRuntime;
+using PreEcho.Geometry;
+using PreEcho;
 
 namespace NewFolderThree;
 
@@ -41,8 +41,99 @@ internal static class Program
         passed += Run("free-exploration-external-and-dual-save", TestFreeExplorationExternalAndDualSave);
         passed += Run("eureka-orthos-travel-and-job-policy", TestEurekaOrthosTravelAndJobPolicy);
         passed += Run("hoard-hazard-avoidance-priority", TestHoardHazardAvoidancePriority);
+        passed += Run("potion-continuous-low-hp", TestContinuingLowHp);
+        passed += Run("orthos-hoard-mode", TestOrthosHoard);
+        passed += Run("orthos-item-budget", TestOrthosBudget);
+        passed += Run("orthos-stock-and-boss-reserve", TestOrthosClone);
+        passed += Run("orthos-fortune-and-raising", TestOrthosSetup);
         Console.WriteLine($"NewFolderThree contract tests: {passed} passed");
         return 0;
+    }
+
+    private static void TestContinuingLowHp()
+    {
+        var p = new RecoveryPotionPolicy();
+        bool ShouldUse(long ms, bool ready, uint hp = 40, bool buff = false, bool casting = false) =>
+            p.Due(ms, hp, 100, 50, false, buff, casting) && ready;
+        Assert(!ShouldUse(0, false) && ShouldUse(100, true), "HP remains below threshold as cooldown ends.");
+        p.Attempted(100, false);
+        Assert(!ShouldUse(299, true) && ShouldUse(300, true), "A rejected use retries without a new HP drop.");
+        p.Attempted(300, true);
+        Assert(!ShouldUse(1299, true) && !ShouldUse(1300, true, buff: true) && !ShouldUse(2300, true, casting: true)
+            && !ShouldUse(2400, false) && ShouldUse(2500, true), "Re-check after locks, recovery and recast.");
+        Assert(!ShouldUse(3000, true, 50) && !ShouldUse(3000, true, 0) && !ShouldUse(3000, true, 90) &&
+            p.Due(3000, 95, 100, 50, true, false, false), "Strict threshold, life and PT99 exception.");
+    }
+
+    private static void TestOrthosHoard()
+    {
+        bool Plan(uint dungeon, int start, out FarmingPlan? plan) => FarmingPlan.TryCreate(FarmingMode.Hoard,
+            SaveUse.Create, start, 1, false, true, true, true, false, out plan, out _, dungeon);
+        Assert(Plan(3, 21, out var eo) && DetailedMapUsagePolicy.ScenarioKey(eo!) == "eo-21-30" &&
+            !Plan(3, 31, out _) && !Plan(2, 21, out _) && Plan(4, 21, out var pt) &&
+            DetailedMapUsagePolicy.ScenarioKey(pt!) == "pt-21-30", "Map scope must include dungeon.");
+        var settings = new FarmingSettings { DungeonId = 3, Mode = FarmingMode.NormalSummit };
+        settings.SetMode(3, FarmingMode.Hoard);
+        Assert(settings.GetMode(3) == FarmingMode.Hoard && settings.GetMode(4) == FarmingMode.NormalSummit,
+            "EO hoard selection must remain separate from PT.");
+        settings.SetMode(3, FarmingMode.DeepProgression);
+        Assert(settings.GetMode(3) == FarmingMode.DeepProgression, "Return to achievement mode.");
+    }
+
+    private static void TestOrthosBudget()
+    {
+        foreach (int floor in new[] { 39, 41, 61, 79, 81, 89, 91, 94, 95, 97, 98 })
+        for (int n = 0; n <= 3; n++)
+        {
+            var stock = new ProgressionItemStock(n, n > 0);
+            var s = new ProgressionItemSnapshot { Stage = ProgressionItemPolicy.Stage(floor, 100),
+                RemainingMobFloors = 99 - floor, NextFloorIsMob = floor % 10 != 9 && floor != 98 };
+            var attack = s with { Strength = stock };
+            Assert((OrthosItemBudget.Choose(floor, attack).Item == ProgressionItem.Strength) ==
+                (n == 3 || floor >= 81 && n >= 2), $"Strength {floor}/{n}");
+            Assert(OrthosItemBudget.Choose(floor, attack with { PassageOpen = true }).Item == ProgressionItem.None &&
+                OrthosItemBudget.AllowStrength(floor, n, true, true) == (n == 3), "Protect strength after passage.");
+            bool flight = n > 0 && s.NextFloorIsMob && (floor >= 95 || floor >= 41 && n == 3);
+            Assert((OrthosItemBudget.Choose(floor, s with { Flight = stock }).Item == ProgressionItem.Flight)
+                == flight, $"Flight {floor}/{n}");
+        }
+        var heavy = new ProgressionItemSnapshot { Stage = ProgressionItemStage.Final, RemainingMobFloors = 2,
+            Pressure = ProgressionFloorPressure.Single, Serenity = new(2, true) };
+        Assert(OrthosItemBudget.Choose(97, heavy).Item == ProgressionItem.Serenity &&
+            OrthosItemBudget.Choose(97, heavy with { NoNaturalRecovery = true, Storms = new(1,true) }).Item
+                == ProgressionItem.Storms, "Use Storms before removing no-regen.");
+        Assert(OrthosItemBudget.Choose(81, new() { ProtectionRequested=true, Steel=new(1,true) }).Item ==
+            ProgressionItem.None, "No last steel for a pull.");
+    }
+
+    private static void TestOrthosClone()
+    {
+        var stock = new OrthosDemiclones(1, 1, 1);
+        var observer = new OrthosStockObservation();
+        Assert(!observer.Stable(default, 0) && !observer.Stable(stock, 600) && !observer.Stable(stock, 1000)
+            && observer.Stable(stock, 1100) && !observer.Stable(default, 1200), "Reject transient inventories.");
+        Assert(stock.ForBoss(90) == 2 && stock.ForBoss(99) == 3 && stock.ForBoss(100) == 0 &&
+            OrthosItemBudget.SurplusClone(81, stock, false, false) == 0, "Boss reserves.");
+        var two = new OrthosDemiclones(0, 1, 1);
+        Assert(OrthosItemBudget.SurplusClone(94, two, false, false) == 0 &&
+            OrthosItemBudget.SurplusClone(95, two, false, false) == 2 &&
+            OrthosItemBudget.SurplusClone(98, two, true, false) == 0 &&
+            OrthosItemBudget.SurplusClone(98, two, false, true) == 0, "Last floors spend surplus only.");
+    }
+
+    private static void TestOrthosSetup()
+    {
+        for (int f = 1; f <= 100; f++)
+        {
+            Assert(OrthosItemBudget.AllowFortune(f,true,false,false,false) == (f % 10 != 0 && f != 99) &&
+                !OrthosItemBudget.AllowFortune(f,false,false,false,false) &&
+                !OrthosItemBudget.AllowFortune(f,true,true,false,false) &&
+                !OrthosItemBudget.AllowFortune(f,true,false,true,false) &&
+                !OrthosItemBudget.AllowFortune(f,true,false,false,true), $"Fortune {f}");
+            Assert(OrthosItemBudget.AllowRaising(f,1,FarmingMode.NormalSummit) == (f >= 81) &&
+                OrthosItemBudget.AllowRaising(f,3,FarmingMode.NormalSummit) &&
+                OrthosItemBudget.AllowRaising(f,1,FarmingMode.DeepProgression), $"Raising {f}");
+        }
     }
 
     private static int Run(string name, Action test)
@@ -100,7 +191,9 @@ internal static class Program
             {
                 var duty = state with { DungeonId = dungeon, Floor = floor };
                 Assert(DeepDungeonMovementPolicy.IsPlayable(duty),
-                    $"Force move must be available in dungeon {dungeon} floor {floor}.");
+                    $"Expected a playable floor in dungeon {dungeon} floor {floor}.");
+                Assert(DeepDungeonMovementPolicy.CanForceMove(duty) == (dungeon != 3),
+                    $"Unexpected force move in dungeon {dungeon} floor {floor}.");
                 Assert(DeepDungeonMovementPolicy.CanPreventKnockback(duty) ==
                     (dungeon == 4 && floor is >= 71 and <= 99),
                     $"Unexpected knockback prevention scope in dungeon {dungeon} floor {floor}.");
@@ -781,6 +874,11 @@ internal static class Program
                     $"Catalog {key} must reject wrong dungeon, territory, or floor.");
                 manager.ReleaseRunSnapshot();
             }
+
+            Assert(manager.TryAcquireRunSnapshot(true, "eo-21-30", out var fallback, out _) &&
+                fallback.Policy == DetailedMapRuntimePolicy.PalantirOnly && fallback.Catalog == null &&
+                fallback.ScenarioKey == "eo-21-30", "Missing EO maps must not reuse the previous PT catalog.");
+            manager.ReleaseRunSnapshot();
 
             Assert(DetailedMapCatalogManager.PreferBundled("2026-12-09.2", "2026-12-09.1", true) &&
                    !DetailedMapCatalogManager.PreferBundled("2026-12-09.1", "2026-12-09.2", true) &&

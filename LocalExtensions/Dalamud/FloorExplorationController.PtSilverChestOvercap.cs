@@ -17,8 +17,8 @@ internal sealed partial class FloorExplorationController
         if (entry.PendingSilverOvercapStoneRowId is not { } rewardRow)
         {
             var unconfirmed = attempts.EvaluateWithoutReply(entry.EntityId, now, stock,
-                hasDispatched: entry.LastDispatch != default,
-                awaitingReply: DateTime.UtcNow - entry.LastDispatch < FloorChestLedger.ReplyWindow);
+                hasDispatched: entry.Attempts.LastDispatch != default,
+                awaitingReply: DateTime.UtcNow - entry.Attempts.LastDispatch < FloorChestLedger.ReplyWindow);
             return unconfirmed switch
             {
                 PtSilverChestRelief.Skip => AbandonPtSilverChest(attempts, entry, stock, "full-stock-without-chest-reply"),
@@ -54,7 +54,7 @@ internal sealed partial class FloorExplorationController
         if (attempts.Abandon(entry.EntityId))
         {
             Service.Log.Information($"[FSD] Skipping PT silver chest {entry.EntityId} on floor {Floor} ({reason}, incense stock {stock}).");
-            RecordReplayEvent("pt-silver-chest-overcap-skipped", new { floor = Floor, entityId = entry.EntityId, stock, reason });
+            RecordReplayEvent?.Invoke("pt-silver-chest-overcap-skipped", new { floor = Floor, entityId = entry.EntityId, stock, reason });
         }
         return ChestOvercapProgress.PolicySkipped;
     }

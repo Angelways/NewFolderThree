@@ -50,7 +50,7 @@ internal sealed class DeepDungeonMovementController : IDisposable
         bool preventKnockback = player != 0 && _configuration.PtKnockbackPreventionEnabled
             && DeepDungeonMovementPolicy.CanPreventKnockback(duty);
         bool forceMove = player != 0 && _configuration.DeepDungeonForceMoveEnabled
-            && DeepDungeonMovementPolicy.IsPlayable(duty);
+            && DeepDungeonMovementPolicy.CanForceMove(duty);
 
         if (!preventKnockback) Volatile.Write(ref _protectedPlayer, 0);
         if (!forceMove) _forceMoveActive = false;

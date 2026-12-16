@@ -20,19 +20,13 @@
         "dependencies": {
           "DeepDungeon.Fsd.Core": "[1.0.0, )",
           "DeepDungeon.Fsd.Runtime": "[3.0.1, )",
-          "DeepDungeon.MechanicRuntime": "[1.0.0, )",
           "FFXIVClientStructs.Expansion": "[1.0.0, )",
           "Gameplay.Dalamud": "[1.0.0, )",
-          "OmenTools": "[1.0.0, )"
+          "OmenTools": "[1.0.0, )",
+          "PreEcho": "[1.0.0, )"
         }
       },
       "deepdungeon.fsd.runtime": {
-        "type": "Project",
-        "dependencies": {
-          "DeepDungeon.Fsd.Core": "[1.0.0, )"
-        }
-      },
-      "deepdungeon.mechanicruntime": {
         "type": "Project",
         "dependencies": {
           "DeepDungeon.Fsd.Core": "[1.0.0, )"
@@ -44,9 +38,9 @@
       "gameplay.dalamud": {
         "type": "Project",
         "dependencies": {
-          "DeepDungeon.MechanicRuntime": "[1.0.0, )",
           "FFXIVClientStructs.Expansion": "[1.0.0, )",
-          "OmenTools": "[1.0.0, )"
+          "OmenTools": "[1.0.0, )",
+          "PreEcho": "[1.0.0, )"
         }
       },
       "omentools": {
@@ -54,6 +48,12 @@
         "dependencies": {
           "GuerrillaNtp": "[3.1.0, )",
           "TinyPinyin": "[1.1.0, )"
+        }
+      },
+      "preecho": {
+        "type": "Project",
+        "dependencies": {
+          "DeepDungeon.Fsd.Core": "[1.0.0, )"
         }
       }
     }

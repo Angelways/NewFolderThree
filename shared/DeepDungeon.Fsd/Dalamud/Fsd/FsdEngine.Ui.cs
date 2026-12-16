@@ -220,7 +220,7 @@ namespace DeepDungeon.Fsd.Dalamud
                                     {
                                         int room = dbg.RoomPath[i];
                                         bool isCompleted = dbg.CompletedRooms.Contains(room);
-                                        bool isCurrent = i == dbg.CurrentRoomIdx;
+                                        bool isCurrent = room == dbg.CurrentTargetRoom;
                                         
                                         if (isCompleted)
                                             ImGui.TextColored(new Vector4(0.5f, 0.5f, 0.5f, 1f), $"✓ 房間 {room}");
@@ -564,7 +564,7 @@ namespace DeepDungeon.Fsd.Dalamud
 				_configuration.Save();
 			}
 
-			ImGui.TextDisabled($"當血量低於 {hpThreshold}% 時自動使用目前迷宮的恢復藥劑");
+			ImGui.TextDisabled($"血量持續低於 {hpThreshold}% 時，冷卻結束且可用時自動補用目前迷宮的恢復藥劑");
             ImGui.EndDisabled();
 		}
 		
@@ -1069,7 +1069,7 @@ namespace DeepDungeon.Fsd.Dalamud
 									if (MapPos.TryGetRoomCenter(deepDungeon, room, out var center))
 									{
 										bool isCompleted = dbg.CompletedRooms.Contains(room);
-										bool isCurrent = i == dbg.CurrentRoomIdx;
+										bool isCurrent = room == dbg.CurrentTargetRoom;
 										
 										uint col = isCompleted ? colCompleted : (isCurrent ? colCurrent : colPending);
 										float radius = isCurrent ? 2.5f : 1.5f;

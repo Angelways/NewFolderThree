@@ -62,7 +62,7 @@ public sealed partial record FarmingPlan(
             : startFloor == 1;
         error = !Enum.IsDefined(mode) || !Enum.IsDefined(saveUse) ? "未知玩法或存檔用途。"
             : dungeonId is not (1 or 2 or 3 or 4) ? "不支援此地宮。"
-            : dungeonId != 4 && !IsProgressionMode(mode) ? "此地宮目前只支援深層攻略模式。"
+            : dungeonId != 4 && !IsProgressionMode(mode) && !(dungeonId == 3 && mode == FarmingMode.Hoard) ? "此地宮目前只支援深層攻略模式。"
             : cycles < 1 ? "循環次數必須至少為 1。"
             : mode == FarmingMode.Hoard && saveUse != SaveUse.Create
                 ? "固定層段模式只使用空槽位新建存檔，不接受既有存檔。"
@@ -74,8 +74,8 @@ public sealed partial record FarmingPlan(
                 ? "此模式的寶藏／寶箱選項不相容。"
             : IsProgressionMode(mode) && (saveUse != SaveUse.Create || !validProgressionStart)
                 ? "深層攻略起點與地宮設定不符。"
-            : mode == FarmingMode.Hoard && saveUse == SaveUse.Create && startFloor is not (21 or 31)
-                ? "目前固定層段挖寶支援 PT 21–30、31–40。"
+            : mode == FarmingMode.Hoard && DetailedMapScenarioCatalog.Find(dungeonId, startFloor) == null
+                ? "固定層段挖寶支援正統優雷卡 21–30、朝聖交錯路 21–30 或 31–40。"
             : string.Empty;
         if (error.Length != 0) return false;
         plan = new(mode, saveUse, saveUse == SaveUse.Prepared ? 0 : startFloor,

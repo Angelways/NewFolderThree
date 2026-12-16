@@ -51,7 +51,10 @@ namespace DeepDungeon.Fsd.Dalamud.Runtime.Floor
 		IReadOnlyList<FloorHoardIndicatorEvidence> HoardIndicators,
 		IReadOnlyList<FloorObjectEvidence> SightTrapIndicators,
 		IReadOnlyList<FloorObjectEvidence> PassageActors,
-        bool UneiPresent = false);
+        bool UneiPresent = false)
+    {
+        internal OrthosAmbientCaster[] AmbientCasters { get; init; } = [];
+    }
 
 	internal readonly record struct FloorObjectEvidenceRefreshResult(
 		bool Attempted,
@@ -109,14 +112,19 @@ namespace DeepDungeon.Fsd.Dalamud.Runtime.Floor
 				var sightTrapIndicators = new List<FloorObjectEvidence>();
 				var passageActors = new List<FloorObjectEvidence>();
                 bool uneiPresent = false;
+                List<OrthosAmbientCaster>? ambient = null;
 				foreach (var obj in Service.GameObjects)
 				{
 					if (obj == null)
 						continue;
 					scannedObjectCount++;
                     if (dungeonId == 3 && obj is global::Dalamud.Game.ClientState.Objects.Types.IBattleNpc
-                        { NameId: OrthosDemiclones.UneiNameId, IsDead: false, CurrentHp: > 0 })
-                        uneiPresent = true;
+                        { IsDead: false, CurrentHp: > 0 } npc)
+                    {
+                        if (npc.NameId == OrthosDemiclones.UneiNameId) uneiPresent = true;
+                        else if (npc.IsTargetable && OrthosAmbientCaster.IsSource(npc.NameId))
+                            (ambient ??= []).Add(new(npc.GameObjectId, npc.Position));
+                    }
 					var evidence = new FloorObjectEvidence(
 						obj.ObjectIndex,
 						obj.GameObjectId,
@@ -161,6 +169,7 @@ namespace DeepDungeon.Fsd.Dalamud.Runtime.Floor
 				bool changed = Current == null ||
 				               !Current.Available ||
                                Current.UneiPresent != uneiPresent ||
+                               Current.AmbientCasters.Length != (ambient?.Count ?? 0) ||
 				               !ObjectSequenceEqual(Current.BandedChests, banded) ||
 				               !ChestSequenceEqual(Current.Chests, chests) ||
 				               !HoardIndicatorSequenceEqual(Current.HoardIndicators, hoardIndicators) ||
@@ -178,7 +187,7 @@ namespace DeepDungeon.Fsd.Dalamud.Runtime.Floor
 					banded.ToArray(),
 					hoardIndicators.ToArray(),
 					sightTrapIndicators.ToArray(),
-					passageActors.ToArray(), uneiPresent);
+					passageActors.ToArray(), uneiPresent) { AmbientCasters = ambient?.ToArray() ?? [] };
 				return new FloorObjectEvidenceRefreshResult(true, decision.WasInvalidated, changed, true, Current);
 			}
 			catch (Exception ex)
@@ -212,15 +221,12 @@ namespace DeepDungeon.Fsd.Dalamud.Runtime.Floor
 			if (baseId >= 2007182 && baseId <= 2007185)
 				return true;
 
-			// Dungeon-unique transformation trap indicators. Do not treat the
-			// hoard indicator (2007542) as a trap. EO (dungeon 3) has no
-			// live-captured unique transformation ID yet — do not guess.
+			// Dungeon-specific Sight indicators. The hoard indicator (2007542) is separate.
 			return dungeonId switch
 			{
 				1 => baseId == 2007186, // Palace of the Dead
 				2 => baseId == 2009504, // Heaven on High
-				// Eureka Orthos: unique transformation ID unknown until live capture.
-				3 => false,
+				3 => baseId == 2013284, // Orthos F27 ARR: spawned with 2007182 after Sight (6260).
 				4 => baseId == 2014939, // Pilgrim's Traverse
 				_ => false
 			};

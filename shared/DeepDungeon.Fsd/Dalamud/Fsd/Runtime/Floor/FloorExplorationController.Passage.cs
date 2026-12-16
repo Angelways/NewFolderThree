@@ -1,4 +1,4 @@
-using MasterPlayer.MechanicRuntime;
+using PreEcho;
 using DeepDungeon.Fsd.Core;
 using DeepDungeon.Fsd.Runtime;
 using FFXIVClientStructs.FFXIV.Client.Game.InstanceContent;
@@ -97,7 +97,7 @@ internal sealed partial class FloorExplorationController
         if (_hohOpenFloorSafetyDone) return;
         _hohOpenFloorSafetyDone = true;
         Service.Log.Warning($"[FloorPhase] HoH open-floor Safety did not complete on floor {floor} ({reason}); continuing normal flow.");
-        RecordReplayEvent("hoh-open-floor-safety-skipped", new { floor, reason });
+        RecordReplayEvent?.Invoke("hoh-open-floor-safety-skipped", new { floor, reason });
     }
 
     internal unsafe bool PrepareHohPassage(InstanceContentDeepDungeon* dd)
@@ -139,7 +139,7 @@ internal sealed partial class FloorExplorationController
             if (actorId != 0) return;
             actorId = actor.GameObjectId;
         }
-        RecordReplayEvent("false-passage-observed", new { floor = Floor, actorId, logMessageId = 9217, player.Position,
+        RecordReplayEvent?.Invoke("false-passage-observed", new { floor = Floor, actorId, logMessageId = 9217, player.Position,
             sceneObservation = DeepDungeon.Fsd.Dalamud.GameState.DeepDungeonSceneObservation.CaptureCurrent() });
     }
 }

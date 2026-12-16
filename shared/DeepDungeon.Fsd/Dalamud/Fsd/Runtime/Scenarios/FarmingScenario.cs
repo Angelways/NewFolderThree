@@ -113,6 +113,7 @@ internal sealed partial class FarmingScenario(FarmingSession session,
         });
         if (_currentDutyContinuation is { } continuation)
         {
+            if (continuation.DungeonId == 3) context.AttachedOrthosFloor = continuation.CurrentFloor;
             // The player is already inside the duty. Attach to the observed
             // ten-floor block and never open the entry UI or re-enter it.
             _entryFloor = continuation.BlockStartFloor;
@@ -444,6 +445,7 @@ internal sealed partial class FarmingScenario(FarmingSession session,
                     ctx.StatusIsError = true;
                     return false;
                 }
+                if (ctx.Duty.DungeonId == 3) ctx.AttachedOrthosFloor = ctx.Duty.Floor;
                 BeginDuty(ctx, session.NextFloor);
                 ctx.PreparedSaveDescription = $"原副本接續，存檔 {session.OwnedSlot + 1}，起點 {_entryFloor} 層";
                 ctx.StatusLine = $"原副本接續：第 {ctx.Duty.Floor} 層。";

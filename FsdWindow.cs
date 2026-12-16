@@ -159,7 +159,7 @@ internal sealed class FsdWindow : Window
         bool movementChanged = ImGui.Checkbox("防擊退（妖宮 71–99 層）", ref preventKnockback);
         if (!_movement.KnockbackAvailable)
             ImGui.TextUnformatted("防擊退目前無法使用。");
-        movementChanged |= ImGui.Checkbox("強制移動（所有深宮模式）", ref forceMove);
+        movementChanged |= ImGui.Checkbox("強制移動（正統優雷卡除外）", ref forceMove);
         if (!_movement.ForceMoveAvailable)
             ImGui.TextUnformatted("強制移動目前無法使用。");
         if (movementChanged)

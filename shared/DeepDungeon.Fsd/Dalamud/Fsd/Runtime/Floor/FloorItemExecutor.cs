@@ -17,14 +17,14 @@ internal sealed class FloorItemExecutor : IDisposable
     private readonly ChatWatchers? _chatWatchers;
     private readonly Func<FloorPhase> _getPhase;
     private readonly Action<string, bool> _recordNative;
-    private readonly Action<string, object> RecordReplayEvent;
+    private readonly Action<string, object>? RecordReplayEvent;
     private FloorPhase _phase => _getPhase();
     private bool _disposed;
     public FloorItemUseSession Session { get; } = new();
     public PendingIntuitionState PendingIntuition { get; } = new();
 
     public FloorItemExecutor(RunContext context, PomanderManager pomanders, ChatWatchers? watchers,
-        Func<FloorPhase> getPhase, Action<string, bool> recordNative, Action<string, object> record)
+        Func<FloorPhase> getPhase, Action<string, bool> recordNative, Action<string, object>? record)
     {
         _ctx = context;
         _pomanderManager = pomanders;
@@ -92,6 +92,14 @@ internal sealed class FloorItemExecutor : IDisposable
             : _pomanderManager.GetStoneCount(stoneId);
     }
 
+    private readonly OrthosStockObservation _orthosStock = new();
+
+    internal unsafe void ObserveOrthosStock(InstanceContentDeepDungeon* dd)
+    {
+        if (dd->DeepDungeonId == 3)
+            _orthosStock.Stable(OrthosDemiclones.Read(dd->Magicite), Environment.TickCount64);
+    }
+
     internal unsafe OrthosDemiclones AvailableDemiclones(InstanceContentDeepDungeon* dd)
     {
         if (dd->DeepDungeonId != 3 || _ctx.FarmingPlan?.IsProgression != true ||
@@ -100,6 +108,7 @@ internal sealed class FloorItemExecutor : IDisposable
             floor.WasStoneUseConfirmed(OrthosDemiclones.Caster) || floor.WasStoneUseConfirmed(OrthosDemiclones.Knight))
             return default;
         var stock = OrthosDemiclones.Read(dd->Magicite);
+        if (!_orthosStock.Stable(stock, Environment.TickCount64)) return default;
         return new(stock.Unei > 0 && !IsStoneBlockedForFloor(OrthosDemiclones.Healer) ? stock.Unei : 0,
             stock.Doga > 0 && !IsStoneBlockedForFloor(OrthosDemiclones.Caster) ? stock.Doga : 0,
             stock.OnionKnight > 0 && !IsStoneBlockedForFloor(OrthosDemiclones.Knight) ? stock.OnionKnight : 0);
@@ -126,6 +135,18 @@ internal sealed class FloorItemExecutor : IDisposable
             return false;
 
         int countBeforeDispatch = _pomanderManager.GetCount(slotIndex);
+        if (dd->DeepDungeonId == 3)
+        {
+            if (slotIndex == FloorInitPlanner.FortunePomanderSlotIndex &&
+                (!OrthosItemBudget.AllowFortune(dd->Floor, _phase == FloorPhase.FloorSetup,
+                    _ctx.Duty.PassageOpen, Service.Condition[ConditionFlag.InCombat], _ctx.AttachedOrthosFloor == dd->Floor) ||
+                 _ctx.Knowledge.Floor?.WasPomanderUseConfirmed(slotIndex) != false)) return false;
+            if (slotIndex == FloorInitPlanner.RaisingPomanderSlotIndex &&
+                !OrthosItemBudget.AllowRaising(dd->Floor, countBeforeDispatch, _ctx.FarmingPlan?.Mode)) return false;
+            if (_ctx.FarmingPlan?.IsProgression == true && slotIndex == FloorInitPlanner.StrengthPomanderSlotIndex &&
+                !OrthosItemBudget.AllowStrength(dd->Floor, countBeforeDispatch, _ctx.Duty.PassageOpen,
+                    purpose == FloorItemUsePurpose.GoldChestOvercap)) return false;
+        }
         long sightLogSequenceBeforeDispatch =
             _chatWatchers?.SightLogSequence ?? 0;
         long mazerootLogSequenceBeforeDispatch =
@@ -161,7 +182,7 @@ internal sealed class FloorItemExecutor : IDisposable
                 intuitionAttemptId);
             Service.Log.Info(
                 $"[FloorPhase] Dispatched pomander slot {slotIndex} request ({reason}) on floor {dd->Floor}; awaiting confirmation");
-            RecordReplayEvent("floor-item-use-dispatched", new
+            RecordReplayEvent?.Invoke("floor-item-use-dispatched", new
             {
                 floor = dd->Floor,
                 kind = pending.Key.Kind.ToString(),
@@ -223,7 +244,7 @@ internal sealed class FloorItemExecutor : IDisposable
             0);
         Service.Log.Info(
             $"[FloorPhase] Dispatched stone {stoneId} request ({reason}) in dungeon {dd->DeepDungeonId} floor {dd->Floor}; awaiting confirmation");
-        RecordReplayEvent("floor-item-use-dispatched", new
+        RecordReplayEvent?.Invoke("floor-item-use-dispatched", new
         {
             floor = dd->Floor,
             kind = pending.Key.Kind.ToString(),
@@ -312,7 +333,7 @@ internal sealed class FloorItemExecutor : IDisposable
             return;
         Service.Log.Warning(
             $"[FloorPhase] Floor item request was not confirmed: {pending.Key.Kind} {pending.Key.ItemId}, attempt {pending.AttemptNumber}, reason={pending.Reason}, exhausted={exhausted}");
-        RecordReplayEvent("floor-item-use-unconfirmed", new
+        RecordReplayEvent?.Invoke("floor-item-use-unconfirmed", new
         {
             floor = dd->Floor,
             kind = pending.Key.Kind.ToString(),

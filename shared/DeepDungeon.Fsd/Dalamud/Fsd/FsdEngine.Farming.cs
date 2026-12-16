@@ -24,19 +24,24 @@ internal partial class FsdEngine
     private static readonly string[] FarmingModeLabels =
         ["挖寶藏", "強化／聚魔柄", "寶藏發現成就", "死靈術士（成就）", "普通登頂", "自由探索"];
     private static readonly string[] ProgressionModeLabels = ["死靈術士（成就）", "普通登頂", "強化／聚魔柄", "自由探索"];
+    private static readonly string[] OrthosModeLabels = [.. ProgressionModeLabels, "挖寶藏"];
     private static readonly string[] HoardFloorsetLabels = ["21–30 層", "31–40 層"];
-    private static readonly string[] FarmingDungeonLabels = ["朝聖交錯路", "死者宮殿", "天之御柱", "正統優雷卡 beta"];
+    private static readonly string[] FarmingDungeonLabels = ["朝聖交錯路", "死者宮殿", "天之御柱", "正統優雷卡"];
     private static readonly string[] FullSaveDeletionSlotLabels = ["第 1 槽", "第 2 槽"];
 
-    private bool IsFixedFloorsetHoard => _configuration.Farming.DungeonId == 4 &&
+    private bool IsOrthosHoard => _configuration.Farming is
+        { DungeonId: 3, OrthosHoard: true, FreeExploration: false, RelicMaterial: false };
+
+    private bool IsFixedFloorsetHoard => (IsOrthosHoard || _configuration.Farming.DungeonId == 4) &&
         !_configuration.Farming.FreeExploration &&
-        (_configuration.Farming.RelicMaterial ||
+        (IsOrthosHoard || _configuration.Farming.RelicMaterial ||
          _fsfScenarioIndex is 0 or 1 && _configuration.Farming.Mode == FarmingMode.Hoard) &&
         _configuration.Farming.GetPreferences(_configuration, FarmingMode.Hoard).BandedEnabled == true;
 
     private string? GetSelectedDetailedMapScenarioKey() =>
         IsFixedFloorsetHoard
-            ? DetailedMapCatalogManager.GetScenarioKey(_configuration.Farming.RelicMaterial ? 0 : _fsfScenarioIndex)
+            ? IsOrthosHoard ? DetailedMapScenarioCatalog.EurekaOrthos21To30.Key
+                : DetailedMapCatalogManager.GetScenarioKey(_configuration.Farming.RelicMaterial ? 0 : _fsfScenarioIndex)
             : null;
 
     private void DrawFarmingSelection(bool running)
@@ -83,10 +88,11 @@ internal partial class FsdEngine
         {
             mode = settings.FreeExploration ? 3
                 : settings.RelicMaterial ? 2
+                : IsOrthosHoard ? 4
                 : baseMode == FarmingMode.NormalSummit ? 1
                 : 0;
         }
-        var modeLabels = pt ? FarmingModeLabels : ProgressionModeLabels;
+        var modeLabels = pt ? FarmingModeLabels : settings.DungeonId == 3 ? OrthosModeLabels : ProgressionModeLabels;
         ImGui.BeginDisabled(running);
         ImGui.SetNextItemWidth(260);
         if (ImGui.Combo("模式##fsdMode", ref mode, modeLabels, modeLabels.Length))
@@ -109,7 +115,7 @@ internal partial class FsdEngine
             {
                 settings.FreeExploration = mode == 3;
                 settings.RelicMaterial = mode == 2;
-                settings.SetMode(settings.DungeonId, mode == 1 ? FarmingMode.NormalSummit : FarmingMode.DeepProgression);
+                settings.SetMode(settings.DungeonId, mode == 4 ? FarmingMode.Hoard : mode == 1 ? FarmingMode.NormalSummit : FarmingMode.DeepProgression);
             }
             _configuration.Save();
             _farmingError = null;
@@ -127,6 +133,12 @@ internal partial class FsdEngine
         var effectiveMode = settings.RelicMaterial ? FarmingMode.Hoard : settings.GetMode(settings.DungeonId);
         if (settings.RelicMaterial)
             DrawRelicPresetSelection();
+        else if (IsOrthosHoard)
+        {
+            ImGui.TextUnformatted("固定層段 21–30 層");
+            if (_detailedMapCatalogManager.CurrentCatalog?.ScenarioKey != DetailedMapScenarioCatalog.EurekaOrthos21To30.Key)
+                ImGui.TextDisabled("尚無正統優雷卡詳細地圖，將使用一般探索。");
+        }
         else if (effectiveMode == FarmingMode.Hoard)
         {
             int floor = _fsfScenarioIndex;
@@ -364,7 +376,7 @@ internal partial class FsdEngine
 
     public FsdControlResult StartSelectedFarming(FsdStartRequest request)
     {
-        if (Service.ClientState.TerritoryType == MasterPlayer.MechanicRuntime.EncounterCatalog.StandalonePt99Territory)
+        if (Service.ClientState.TerritoryType == PreEcho.EncounterCatalog.StandalonePt99Territory)
         {
             if (request.StopAfterFloor.HasValue || request.DiagnosticStartFloor.HasValue || request.ResumeSlot.HasValue ||
                 request.Scenario == FsdStartScenario.ControlledSurvey)
@@ -400,7 +412,7 @@ internal partial class FsdEngine
         {
             FarmingMode.DeepProgression => 1,
             FarmingMode.NormalSummit => FarmingPlan.SummitStartFloor(dungeonId),
-            _ => _fsfScenarioIndex == 0 ? 21 : 31
+            _ => dungeonId == 3 || _fsfScenarioIndex == 0 ? 21 : 31
         };
         return new FsdFarmingRequest(effectiveMode, prepared ? SaveUse.Prepared : SaveUse.Create,
             startFloor, p.Cycles, p.Infinite,
@@ -410,7 +422,7 @@ internal partial class FsdEngine
 
     private void OnFarmingStartClicked()
     {
-        if (Service.ClientState.TerritoryType == MasterPlayer.MechanicRuntime.EncounterCatalog.StandalonePt99Territory)
+        if (Service.ClientState.TerritoryType == PreEcho.EncounterCatalog.StandalonePt99Territory)
         {
             var result = StartSelectedFarming(new FsdStartRequest());
             _farmingError = result.Ok ? null : result.Error;

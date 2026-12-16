@@ -4,7 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using DeepDungeon.Fsd.Core;
-using MasterPlayer.MechanicRuntime;
+using PreEcho;
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Game.ClientState.Objects.SubKinds;
 using Dalamud.Game.ClientState.Objects.Types;
@@ -31,6 +31,11 @@ internal sealed partial class FloorExplorationController : IDisposable
     private readonly RunContext _ctx;
     private readonly EnemyChaseHelper _chaseHelper;
     private readonly OrthosGroundPull _groundPull;
+    private readonly OrthosEscape? _escape;
+    private bool Retreating { get; set; }
+    internal PullScope Pulls => Retreating ? PullScope.None :
+        _escape != null && Service.LocalPlayer is { } player && !_escape.CanRemain(player.Position)
+            ? PullScope.SelectedOnly : PullScope.Any;
     private readonly PomanderManager _pomanderManager;
     private readonly ChatWatchers? _chatWatchers;
     private readonly IRunTelemetryObserver? _runTelemetryObserver;
@@ -41,7 +46,7 @@ internal sealed partial class FloorExplorationController : IDisposable
     private readonly Action<string> _setStatus;
     private readonly Func<bool> _getNativeIntuition;
     private readonly Action CancelActiveMovement;
-    private readonly Action<string, object> RecordReplayEvent;
+    private readonly Action<string, object>? RecordReplayEvent;
     private readonly NativeStateRecorder RecordNativeIntuitionState;
     private readonly NativeStateSnapshotRecorder RecordNativeIntuitionSnapshot;
     private readonly Func<RunOptions> SnapshotRunOptions;
@@ -49,7 +54,7 @@ internal sealed partial class FloorExplorationController : IDisposable
     private FloorPhase _phase { get => _getPhase(); set => _setPhase(value); }
     private string _status { get => _getStatus(); set => _setStatus(value); }
     private bool _nativeIntuitionActive => _getNativeIntuition();
-    internal Vector3? CameraChestPosition => _coordPipeline?.ChestPosition;
+    internal Vector3? CameraChestPosition => _siteDriver?.Head is { Kind: ObjectiveSiteKind.ConfirmedChest or ObjectiveSiteKind.BandedHoard } chest ? chest.Position : null;
     private string _blockedMovementOperation = string.Empty;
     private static readonly TimeSpan GeneralTickInterval = TimeSpan.FromMilliseconds(500);
     private Vector3 ResolvePassageWalkingPosition(Vector3 actor) => _passageDestination.Resolve(actor, Generation);
@@ -75,7 +80,7 @@ internal sealed partial class FloorExplorationController : IDisposable
         IRunTelemetryObserver? telemetryObserver, PassageDestinationResolver passageDestination,
         Func<FloorPhase> getPhase, Action<FloorPhase> setPhase,
         Func<string> getStatus, Action<string> setStatus, Func<bool> getNativeIntuition,
-        Action cancelMovement, Action<string, object> record,
+        Action cancelMovement, Action<string, object>? record,
         NativeStateRecorder recordNative, Func<RunOptions> snapshotRunOptions,
         NativeStateSnapshotRecorder recordNativeSnapshot,
         Func<float>? movementSpeedProvider = null)
@@ -96,8 +101,13 @@ internal sealed partial class FloorExplorationController : IDisposable
         Items = items;
         _ctx = context;
         _groundPull = new(context, record);
+        if (dungeonId == 3 && kind == FloorRuntimeKind.Normal && floor is >= 93 and <= 98 &&
+            context.Encounters is EncounterMechanicHost host)
+        {
+            _escape = new();
+            host.EventObserved += _escape.Observe;
+        }
         _chaseHelper = chase; _pomanderManager = pomanders; _chatWatchers = watchers;
-        context.ClearingTargetId = null;
         context.OrthosPull = default;
         chase.IsTargetBlocked = context.IsCombatTargetSuppressed;
         _runTelemetryObserver = telemetryObserver; _passageDestination = passageDestination;
@@ -138,6 +148,8 @@ internal sealed partial class FloorExplorationController : IDisposable
             return;
 
         IsDisposed = true;
+        if (_escape != null && _ctx.Encounters is EncounterMechanicHost observer)
+            observer.EventObserved -= _escape.Observe;
         _groundPull.Interrupt();
         _ctx.OrthosPull = default;
         NormalGraph = null;
@@ -148,10 +160,10 @@ internal sealed partial class FloorExplorationController : IDisposable
         Items.Dispose();
         ObjectEvidence.Dispose();
         // Retire work, release the shared navigator, then drop floor-local data.
-        _coordPipeline?.Reset();
         _navigation?.Cancel();
         if (_navigation != null && _ctx?.Encounters is Gameplay.Dalamud.Encounter.EncounterMechanicHost host)
         {
+            _navigation.Escape = null;
             _navigation.AttackSuspended = null;
             _navigation.AttackRegion = null;
             _navigation.Configure(static () => null, host.ReadMovement, null);
@@ -168,7 +180,6 @@ internal sealed partial class FloorExplorationController : IDisposable
             Coord.NavDiag.Map = null;
         _navFailureReported.Clear();
         _siteSearch = null;
-        _coordPipeline = null;
         _siteDriver = null;
         _navigation = null;
         _ctx?.Knowledge.EndFloor(Generation);
@@ -204,7 +215,6 @@ bool primaryOwnsOperation = true)
     private unsafe void EnsureCoordScope(InstanceContentDeepDungeon* dd)
     {
         _scopeDd = dd;
-        _coordPipeline ??= new CoordPipeline(RecordReplayEvent);
         if (_navigation == null)
         {
             var host = _ctx.Encounters as Gameplay.Dalamud.Encounter.EncounterMechanicHost ??
@@ -228,7 +238,7 @@ bool primaryOwnsOperation = true)
                     _navBitmap.SampleCoverageAnchors(_navBitmap.RoomAnchors),
                     _navBitmap.RoomFlags,
                     RoomGraph.GetLocalPlayerRoomIndex(dd));
-                RecordReplayEvent("coord-floor-map", new
+                RecordReplayEvent?.Invoke("coord-floor-map", new
                 {
                     floor = dd->Floor, territory = key.Territory, layout = key.Layout,
                     anchors = _navBitmap.RoomAnchors.Count, closedBoxes = _navBitmap.ClosedBoxes
@@ -240,6 +250,9 @@ bool primaryOwnsOperation = true)
                 _coverage = null;
             }
             _navBitmapFloor = Floor;
+            _wait = default;
+            _logged = null;
+            _repeatTicks = 0;
             Coord.NavDiag.Map = _navBitmap;
             _navFailureReported.Clear();   // dedup is per floor+target
             _siteDriver ??= new Coord.ObjectiveSiteDriver();
@@ -249,6 +262,8 @@ bool primaryOwnsOperation = true)
             // to describe the work.
             _siteDriver.ChasePositionProvider =
                 () => _chaseHelper?.LastTarget is { } lt ? lt.LivePosition : null;
+            if (_escape != null)
+                _siteDriver.OptionalStopAllowed = point => _escape.CanRemain(point, _chests!.Range.Radius);
             _siteDriver.SetNormalGraph(NormalGraph);
             _siteDriver.SetNavigationMap(_navBitmap);
             if (UsesSiteCoordination)
@@ -270,31 +285,17 @@ bool primaryOwnsOperation = true)
             UpdateEncounterTask();
             Coord.NavDiag.Navigation = _navigation;
         }
-        _coordReal ??= new RealNativeBoundary(
-            () => _navigation!,
-            () => Service.LocalPlayer?.Position ?? Vector3.Zero,
-            new FsdChestInteraction(_ctx.Configuration, _ctx.RunOptions, _chatWatchers, RecordReplayEvent),
-            () => _siteSearch,
-            SelectClearingTarget,
-            NavigateToAttack,
-            ResolveCoordChestOvercap,
-            snapshot => _ctx?.CombatAssist.SelectForNavigation(_ctx, snapshot));
+        _chests ??= new FsdChestInteraction(_ctx.Configuration, _ctx.RunOptions, _chatWatchers, RecordReplayEvent);
     }
 
     private EnemyChaseAcquisitionFailure _lastChaseAcquisitionFailure;
 
-    private unsafe EnemyChaseTarget? SelectClearingTarget(Vector3 position, bool allowNew)
+    private unsafe EnemyChaseTarget? SelectClearingTarget(Vector3 position, in FloorCombatPlan combat)
     {
-        // Combat may start a frame before a hostile appears on the hate list.
-        if (_normalActivity.InCombat && _ctx.FarmingPlan is { IsProgression: true, DungeonId: 3 })
-            allowNew = false;
-        var blockedAggroId = _coordRecoveryController?.BlockedAggroId ?? 0;
+        var allowNew = combat.AllowPull;
         float range = _ctx.CombatAssist.GetEngageRange();
-        var target = _chaseHelper.GetClearingTarget(_ctx, _scopeDd, NormalGraph, LastObservedRoomIndex,
-            position, out var reason, allowNew, blockedAggroId != 0
-                ? actor => actor.GameObjectId != blockedAggroId &&
-                    CombatPositionNavigation.CheckAttack(position, actor.Position, range).Allowed
-                : null);
+        var target = _chaseHelper.GetClearingTarget(_ctx.OrthosPull, _scopeDd, NormalGraph, LastObservedRoomIndex,
+            position, out var reason, combat);
         if (target == null && allowNew && reason is EnemyChaseAcquisitionFailure.NeedsProtection
             or EnemyChaseAcquisitionFailure.TargetRoomUnavailable
             or EnemyChaseAcquisitionFailure.PlayerRoomUnavailable)
@@ -314,12 +315,11 @@ bool primaryOwnsOperation = true)
             if (target?.GameObjectId == _groundPull.TargetId)
                 reason = EnemyChaseAcquisitionFailure.None;
         }
-        _ctx.ClearingTargetId = target?.GameObjectId;
         _needsPullProtection = allowNew && reason == EnemyChaseAcquisitionFailure.NeedsProtection;
         if (reason != _lastChaseAcquisitionFailure)
         {
             _lastChaseAcquisitionFailure = reason;
-            RecordReplayEvent("clearing-target-observation", new { floor = Floor, reason = reason.ToString() });
+            RecordReplayEvent?.Invoke("clearing-target-observation", new { floor = Floor, reason = reason.ToString() });
         }
         if (_needsPullProtection)
             _status = _ctx.OrthosPull.PotionsBanned
@@ -370,31 +370,33 @@ bool primaryOwnsOperation = true)
         };
     }
 
-    private NavOutcome NavigateToAttack(AttackTargetVerb goal)
+    private ulong? NavigateToAttack(EnemyChaseTarget goal)
     {
         if (_ctx == null || Service.LocalPlayer is not { IsDead: false } player ||
-            CombatTargetingHelpers.GetBattleCharaByGameObjectId(goal.TargetId) is not { IsDead: false, CurrentHp: > 0 } target)
+            CombatTargetingHelpers.GetBattleCharaByGameObjectId(goal.GameObjectId) is not { IsDead: false, CurrentHp: > 0 } target)
         {
             _groundPull.Interrupt();
             _navigation!.Cancel();
-            return NavOutcome.Pending;
+            return null;
         }
         _combatActionEvidence ??= new(_ctx.Encounters as EncounterMechanicHost);
         var range = _ctx.CombatAssist.GetEngageRange();
-        if (_groundPull.TargetId == goal.TargetId)
-            return _groundPull.Navigate(_navigation!, player, target, range, _combatActionEvidence);
+        if (_groundPull.TargetId == goal.GameObjectId)
+        {
+            _groundPull.Navigate(_navigation!, player, target, range, _combatActionEvidence);
+            return _groundPull.TargetId == goal.GameObjectId ? goal.GameObjectId : null;
+        }
         _coordRecoveryController ??= new(_ctx, _chaseHelper, RunTelemetry, _combatActionEvidence,
             _groundPull, status => _status = status, RecordReplayEvent);
         if (!float.IsFinite(range) || range <= 0) range = CombatPositionPolicy.DefaultAttackRange(player.ClassJob.RowId);
-        return _coordRecoveryController.Navigate(_navigation!, target, player, goal.Position, range, DateTime.UtcNow);
+        return _coordRecoveryController.Navigate(_navigation!, target, player, goal.LivePosition, range, DateTime.UtcNow);
     }
 
-    /// <summary>True while the coord escape claim owns movement — boss
-    /// controllers suppress their own movement on this flag.</summary>
+    /// <summary>Boss movement yields while shared navigation handles a hazard.</summary>
     internal bool CoordEscapeActive { get; private set; }
 
     /// <summary>Normal-floor site coordination: the committed site-work
-    /// pipeline owns decisions and movement.</summary>
+    /// driver chooses one site for the frame.</summary>
     internal bool UsesSiteCoordination =>
         Kind == FloorRuntimeKind.Normal;
 
@@ -403,7 +405,7 @@ bool primaryOwnsOperation = true)
     /// ownership during missing frames; unsupported bosses keep their flow.</summary>
     internal bool UsesEncounterCoordination =>
         Kind == FloorRuntimeKind.Boss
-        && (_coordPipeline?.CurrentEncounterOp != null
+        && (_encounterId.HasValue
             || _ctx?.Encounters.Read().Encounter is { Hints: not null } snapshot
             && snapshot.Territory == (ushort)Service.ClientState.TerritoryType);
 
@@ -420,7 +422,7 @@ bool primaryOwnsOperation = true)
 
     private void UpdateEncounterTask()
     {
-        if (!UsesEncounterCoordination) _coordPipeline?.RetireEncounter();
+        if (!UsesEncounterCoordination) _encounterId = null;
         _navBackend = _navigation?.Solver ?? "navigation";
         Coord.NavDiag.Navigation = _navigation;
     }
@@ -433,7 +435,7 @@ bool primaryOwnsOperation = true)
     {
         if (!UsesEncounterCoordination)
         {
-            if (_coordPipeline?.CurrentEncounterOp != null)
+            if (_encounterId.HasValue)
                 UpdateEncounterTask();
             return false;
         }
@@ -441,21 +443,18 @@ bool primaryOwnsOperation = true)
             || Service.Condition[ConditionFlag.BetweenAreas51])
         {
             _navigation?.Cancel();
-            _coordPipeline?.SuspendEncounter();
             _status = "boss encounter - waiting for floor load";
             return true;
         }
         if (Service.LocalPlayer is not { } p || p.IsDead)
         {
             _navigation?.Cancel();
-            _coordPipeline?.SuspendEncounter();
             _status = "boss encounter - waiting for player";
             return true;
         }
         if (!RequireMovementPermission("boss encounter", FloorObjectiveKind.DefeatBoss))
         {
             _navigation?.Cancel();
-            _coordPipeline?.SuspendEncounter();
             return true;
         }
         EnsureCoordScope(dd);
@@ -463,26 +462,41 @@ bool primaryOwnsOperation = true)
         var snap = _ctx?.Encounters.Read().Encounter;
         if (snap != null && snap.Territory != (ushort)Service.ClientState.TerritoryType)
             snap = null;
-        _coordPipeline?.TickEncounter(this.Floor, RoomGraph.GetLocalPlayerRoomIndex(dd),
-            DateTime.UtcNow, p.Position,
-            Service.Condition[ConditionFlag.InCombat], p.IsDead,
-            snap, ObjectEvidence.Current, _coordReal!);
-        // Buffs only while a FRESH live boss remains and the op runs —
-        // a stale-but-alive snapshot never consumes them.
-        var live = snap is { BossDead: false }
-            && DateTime.UtcNow - snap.CapturedAt <= TimeSpan.FromMilliseconds(500)
-            && _coordPipeline?.EncounterStatus == Coord.OpStatus.Running;
-        Boss.UpdateManagedEncounter(dd,
-            _coordPipeline?.CurrentEncounterOp is { } encOp
-                ? $"{encOp.Describe()}|nav:{_navigation?.Status ?? _navBackend}"
-                : _status, live);
+        var now = DateTime.UtcNow;
+        if (snap != null && _encounterId != snap.EncounterId)
+        {
+            _navigation!.Cancel();
+            _encounterId = snap.EncounterId;
+            _bossDead = false;
+            RecordEncounterState("Running");
+        }
+        if (!_bossDead && snap is { BossDead: true })
+        {
+            _bossDead = true;
+            RecordEncounterState("Succeeded");
+        }
+
+        // A missing snapshot relinquishes input, but cannot unobserve a kill.
+        var live = !_bossDead && snap != null && now - snap.CapturedAt <= TimeSpan.FromMilliseconds(500);
+        var state = _bossDead ? "completed" : "waiting";
+        if (live)
+        {
+            var target = _ctx!.CombatAssist.SelectForNavigation(_ctx, snap!);
+            var dest = target?.Position ?? snap!.BossPosition;
+            var range = (target?.Radius ?? snap!.BossRadius) + CombatPositionPolicy.DefaultAttackRange(p.ClassJob.RowId);
+            _navigation!.PositionForEncounter(snap!.EncounterId, dest, p.Position, range);
+            state = _navigation.Receipt.Arrived ? "engage" : "approach";
+        }
+        else _navigation!.Cancel();
+        Boss.UpdateManagedEncounter(dd, $"engage-{state}|nav:{_navigation.Status}", live);
         return true;
     }
 
-    /// <summary>
-    /// Boss-floor escape path: same claim arbitration as normal floors,
-    /// escape slice only — the single movement owner on every floor kind.
-    /// </summary>
+    private ulong? _encounterId;
+    private bool _bossDead;
+    private void RecordEncounterState(string status) =>
+        RecordReplayEvent?.Invoke("coord-encounter-state", new { encounter = _encounterId, status });
+
     internal unsafe void UpdateBossEscape(InstanceContentDeepDungeon* dd)
     {
         CoordEscapeActive = false;
@@ -491,115 +505,73 @@ bool primaryOwnsOperation = true)
         EnsureCoordScope(dd);
         _coverage?.Update(p.Position);
         CoordEscapeActive = !p.IsDead && _navigation!.NeedsSafetyPlan;
-        _coordPipeline!.ExecuteFloorMovement(_coordReal!, null, CoordEscapeActive, p.Position);
+        if (p.IsDead) _navigation!.Cancel();
+        else MaintainSafety(p.Position);
     }
 
     /// <summary>Normal coord decision prep — invoked by the outer update
     /// once per frame AFTER ingest and BEFORE the completion check and the
-    /// pipeline tick: coord scope, options, general
+    /// execution: shared navigation, options, general
     /// pomander cadence, then the site scheduler's decision tick. The
     /// driver is not ticked a second time inside UpdateFloorActive.</summary>
-    internal unsafe void PrepareNormalDecision(InstanceContentDeepDungeon* dd)
+    internal unsafe void PrepareNormalDecision(InstanceContentDeepDungeon* dd, in FloorCombatPlan combat)
     {
         if (Service.LocalPlayer is { } coordPlayer)
         {
             EnsureCoordScope(dd);
+            _chests!.ObserveReply(DateTime.UtcNow);
             SyncLiveRunOptions(dd);
             if (ShouldRunGeneralTick())
                 TryUseGeneralAutoPomander(dd);
             // One activity sample per decision tick — the same booleans
-            // feed the driver rebuild, the pipeline tick and channel
+            // feed the driver rebuild, execution and channel
             // permissions; a transition dirties the route immediately.
-            _normalActivity = new Coord.FloorActivity(
-                _ctx?.Duty.PassageOpen == true,
-                Service.Condition[ConditionFlag.InCombat]);
+            _normalActivity = new Coord.FloorActivity(combat.PassageOpen, combat.InCombat);
+            if (_escape != null && _navBitmap != null)
+            {
+                var previous = _escape.Standing;
+                _navigation!.Escape = _escape.Update(_navBitmap, ObjectEvidence.Current?.AmbientCasters ?? [],
+                    coordPlayer.Position, Math.Min(6f, _navigation.MovementSpeed), DateTime.UtcNow);
+                if (_escape.Standing != previous) _siteDriver?.MarkRouteDirty();
+            }
             _siteSearch?.SetActivity(_normalActivity);
             _siteSearch?.Tick();
-            if (_ctx?.Knowledge.Floor?.WorkDecisionInitialized == true)
+            if (_siteDriver?.Work.HasValue == true)
                 PublishInitialRunFloorState(dd, coordPlayer.Position);
-            if (_siteDriver is { } driver)
-            {
-                _status = driver.Status;
-                if (driver.PassageSearchExhausted && driver.BlockedWorkReason is { } reason &&
-                    _ctx is { } ctx && ctx.FarmingPlan?.ReusesSave != true)
-                {
-                    ctx.StatusLine = reason;
-                    ctx.StatusIsError = true;
-                    CancelCoordMovement();
-                }
-            }
+            if (_siteDriver is { } driver) _status = driver.Status;
         }
     }
 
-    internal unsafe void UpdateFloorActive(InstanceContentDeepDungeon* dd)
+    internal unsafe ulong? UpdateFloorActive(InstanceContentDeepDungeon* dd, in FloorCombatPlan combat)
     {
         // Ordinary floors execute the current committed work.
         if (Service.LocalPlayer is { } coordPlayer)
         {
             _coverage?.Update(coordPlayer.Position);
-            Vector3? passageDest = null, passageCenter = null, passageActorPos = null;
-            int passageRoomIdx = -1;
-            var evidence = this.ObjectEvidence.Current;
-            if (evidence?.Available == true &&
-                _siteSearch is { Head: { } passageHead } &&
-                passageHead.Kind == Coord.ObjectiveSiteKind.Passage)
-            {
-                // Execute the committed entity. A fresh nearest-actor lookup can
-                // silently navigate to another beacon on HoH's large floors.
-                var position = passageHead.Position;
-                foreach (var actor in evidence.PassageActors)
-                    if (actor.GameObjectId == passageHead.ActorId)
-                    {
-                        position = actor.Position;
-                        passageActorPos = position;
-                        break;
-                    }
-                passageDest = passageHead.ActorId != 0
-                    ? ResolvePassageWalkingPosition(position) : position;
-                passageRoomIdx = passageHead.RoomIndex;
-                if (MapPos.TryGetRoomCenter(dd, passageRoomIdx, out var center))
-                    passageCenter = center;
-            }
             var takeoverChanged = !_coordTookOver;
             _coordTookOver = true;
             if (!coordPlayer.IsDead && _coordRecoveryController is { } recovery)
             {
                 recovery.ObserveTargetEngagement(_navigation!);
-                if (_ctx?.StatusIsError == true) return;
+                if (_ctx?.StatusIsError == true) return null;
             }
-            if (_ctx != null) _ctx.ClearingTargetId = null;
-            var boundary = (INativeBoundary)_coordReal!;
-            _coordPipeline!.Tick(
-                this.Floor,
-                RoomGraph.GetLocalPlayerRoomIndex(dd),
-                DateTime.UtcNow,
-                coordPlayer.Position,
-                _normalActivity.InCombat,
-                coordPlayer.IsDead,
-                _normalActivity.PassageOpen,
-                _navigation!.NeedsSafetyPlan,
-                passageDest,
-                passageCenter,
-                passageRoomIdx,
-                evidence,
-                boundary,
-                passageActorPos);
+            var clearingTarget = ExecuteFloorWork(dd, coordPlayer.Position, coordPlayer.IsDead, combat);
             if (_groundPull.TargetId != 0 && !_groundPull.OwnsFrame)
                 _groundPull.Interrupt();
             if (takeoverChanged)
             {
-                RecordReplayEvent("coord-takeover", new
+                RecordReplayEvent?.Invoke("coord-takeover", new
                 {
                     floor = this.Floor,
                     active = true,
-                    op = _coordPipeline.CurrentObjective.ToString(),
+                    op = CurrentObjective.ToString(),
                     nav = _navBackend
                 });
             }
             // First no-progress failure for a work target/floor: capture
             // the local bitmap window + BOTH paths + the follow state
             // while they still exist (before any cancel clears them).
-            if (_navigation?.Failure is { Length: > 0 } navFailure &&
+            if (RecordReplayEvent != null && _navigation?.Failure is { Length: > 0 } navFailure &&
                 navFailure.StartsWith("no-progress", StringComparison.Ordinal) &&
                 _navFailureReported.Add(
                     $"{this.Floor}|{_siteDriver?.HeadToken.FloorGeneration}|" +
@@ -609,12 +581,12 @@ bool primaryOwnsOperation = true)
                 var raw = _navigation.RawPath;
                 var smoothed = _navigation.SmoothedPath;
                 Gameplay.Dalamud.Movement.DirectMovementController.TryReadNativeMotion(out var mot);
-                RecordReplayEvent("coord-nav-no-progress", new
+                RecordReplayEvent?.Invoke("coord-nav-no-progress", new
                 {
                     floor = this.Floor,
                     reason = navFailure,
                     headToken = _siteDriver?.HeadToken,
-                    movementOwner = _coordPipeline?.MovementOwner,
+                    movementOwner = CurrentObjective.ToString(),
                     leg = _navigation.LegIndex,
                     legs = smoothed.Count,
                     player = V(coordPlayer.Position),
@@ -633,17 +605,25 @@ bool primaryOwnsOperation = true)
                         _navBitmap, coordPlayer.Position, 10f),
                 });
             }
+            return clearingTarget;
         }
+        return null;
     }
 
-    /// <summary>Cancel the coord movement surface — the real surface, not
-    /// only the legacy nav helper. Claims resolve fresh next tick.</summary>
+    internal void WaitForFloorEvidence()
+    {
+        _groundPull.Interrupt();
+        if (_executing != default) BreakContact();
+        if (_navigation != null && Service.LocalPlayer is { IsDead: false } player)
+            MaintainSafety(player.Position);
+        else _navigation?.Cancel();
+    }
+
     internal void CancelCoordMovement()
     {
         _groundPull.Interrupt();
         _navigation?.Cancel();
-        if (UsesEncounterCoordination || _coordPipeline?.CurrentEncounterOp != null)
-            _coordPipeline?.SuspendEncounter();
+        BreakContact();
     }
 
     private readonly int[] _pomanderStock = new int[RunKnowledge.PomanderSlotCount];
@@ -723,7 +703,7 @@ bool primaryOwnsOperation = true)
             fk.SetExactHoard(indicator.Value.Position,
                 RoomGraph.GetRoomIndexForPosition(centers, indicator.Value.Position) is >= 0 and var room ? room : null);
             if (!had.HasValue && fk.ExactHoardPosition.HasValue)
-                RecordReplayEvent("cached-hoard-indicator-updated", new
+                RecordReplayEvent?.Invoke("cached-hoard-indicator-updated", new
                 {
                     x = indicator.Value.Position.X,
                     y = indicator.Value.Position.Y,
@@ -733,14 +713,14 @@ bool primaryOwnsOperation = true)
     }
 
     /// <summary>Coord-mode permissions: movement and the primary channel
-    /// belong to the pipeline's actual objective; combat permission derives
+    /// belong to the current floor objective; combat permission derives
     /// from real combat/passage state, and chest interaction stays
-    /// op-owned (no legacy waypoint sidecar).</summary>
-    private void RefreshCoordObjectiveDecision()
+    /// with the chest executor.</summary>
+    private void RefreshCoordObjectiveDecision(in FloorCombatPlan plan)
     {
-        var primary = _coordPipeline?.SelectedObjective ?? FloorObjectiveKind.None;
-        var passageOpen = _normalActivity.PassageOpen;
-        var inCombat = _normalActivity.InCombat;
+        var primary = PrioritizeThreat(plan) ? FloorObjectiveKind.FinishCombatBeforePassage : CurrentObjective;
+        var passageOpen = plan.PassageOpen;
+        var inCombat = plan.InCombat;
         var combat = primary == FloorObjectiveKind.FinishCombatBeforePassage
             ? CommandChannelPermission.PrimaryObjective
             : inCombat || !passageOpen
@@ -771,7 +751,7 @@ bool primaryOwnsOperation = true)
         blockedOperation = operation;
         _navigation?.Cancel();
         var decision = this.Objectives.ObjectiveDecision;
-        RecordReplayEvent("objective-permission-blocked", new
+        RecordReplayEvent?.Invoke("objective-permission-blocked", new
         {
             floor = this.Floor,
             floorGeneration = this.Generation,
@@ -794,7 +774,7 @@ bool primaryOwnsOperation = true)
         string operation = blockedOperation;
         blockedOperation = string.Empty;
         var decision = this.Objectives.ObjectiveDecision;
-        RecordReplayEvent("objective-permission-restored", new
+        RecordReplayEvent?.Invoke("objective-permission-restored", new
         {
             floor = this.Floor,
             floorGeneration = this.Generation,
@@ -810,13 +790,13 @@ bool primaryOwnsOperation = true)
         _blockedMovementOperation = string.Empty;
     }
 
-    internal unsafe void RefreshObjectiveDecision(InstanceContentDeepDungeon* dd)
+    internal unsafe void RefreshObjectiveDecision(InstanceContentDeepDungeon* dd, in FloorCombatPlan plan)
     {
         if (IsDisposed || Floor != dd->Floor || DungeonId != dd->DeepDungeonId)
             return;
         if (UsesSiteCoordination)
         {
-            RefreshCoordObjectiveDecision();
+            RefreshCoordObjectiveDecision(plan);
             return;
         }
         var bossSnapshot = new ObjectiveArbiterSnapshot(
@@ -859,7 +839,7 @@ bool primaryOwnsOperation = true)
             ? "native-intuition-activated"
             : "native-intuition-deactivated";
         RequestPlanRefresh(reason);
-        RecordReplayEvent("native-intuition-edge", new
+        RecordReplayEvent?.Invoke("native-intuition-edge", new
         {
             floor = this.Floor,
             floorGeneration = this.Generation,
@@ -867,6 +847,30 @@ bool primaryOwnsOperation = true)
             current = _nativeIntuitionActive,
             reason
         });
+    }
+
+    private long? _fortuneStart;
+    private bool _fortuneClosed;
+
+    private unsafe bool PrepareOrthosFortune(InstanceContentDeepDungeon* dd)
+    {
+        const uint slot = FloorInitPlanner.FortunePomanderSlotIndex;
+        if (_fortuneClosed || DungeonId != 3) return false;
+        if (!OrthosItemBudget.AllowFortune(Floor, _phase == FloorPhase.FloorSetup,
+            _ctx.Duty.PassageOpen, Service.Condition[ConditionFlag.InCombat], _ctx.AttachedOrthosFloor == Floor) ||
+            _navigation?.NeedsSafetyPlan == true || _ctx.Knowledge.Floor?.WasPomanderUseConfirmed(slot) != false ||
+            _pomanderManager.IsActive(slot) || !FloorItemExecutor.CanUsePomanderOnFloor(slot, dd))
+        {
+            _fortuneClosed = true;
+            return false;
+        }
+        long now = Environment.TickCount64;
+        if (now - (_fortuneStart ??= now) >= 5000) return false;
+        if (ItemUse.Pending is { } pending)
+            return pending.Key == new FloorItemUseKey(FloorItemUseKind.Pomander, slot);
+        if (!IsPomanderAvailableForFloorUse(slot)) return false;
+        TryUsePomander(slot, dd, "orthos-fortune-before-combat");
+        return true;
     }
 
     internal unsafe void UpdateFloorSetup(InstanceContentDeepDungeon* dd)
@@ -905,7 +909,8 @@ bool primaryOwnsOperation = true)
         if (!ShouldRunGeneralTick())
             return;
 
-        if (!UsesProgressionItemPolicy && EntryIncenseWindowOpen() &&
+        if (PrepareOrthosFortune(dd)) return;
+        if (DungeonId == 4 && !UsesProgressionItemPolicy && EntryIncenseWindowOpen() &&
             _ctx!.Duty.PassageOpen != true && !this.Survey.NaturalPoisonfruitAttempted &&
             !this.Survey.NaturalMazerootAttemptedOrAdopted &&
             DeepDungeonFloorItemUsePolicy.CanUsePtIncense(dd->DeepDungeonBanId) &&
@@ -930,11 +935,11 @@ bool primaryOwnsOperation = true)
             return;
         }
         RecordNativeIntuitionSnapshot("first-floor-plan-generated", force: true, nativeStateAvailable: true, nativeIntuitionActive: _nativeIntuitionActive);
-        RecordReplayEvent("floor-plan-generated", new { floor = dd->Floor, reason = "floor-setup-generated", coordination = "site-work" });
+        RecordReplayEvent?.Invoke("floor-plan-generated", new { floor = dd->Floor, reason = "floor-setup-generated", coordination = "site-work" });
 
         _phase = FloorPhase.FloorActive;
         _status = "Starting floor objective";
-        RecordReplayEvent("floor-lifecycle-transition", new
+        RecordReplayEvent?.Invoke("floor-lifecycle-transition", new
         {
             from = FloorPhase.FloorSetup.ToString(),
             to = FloorPhase.FloorActive.ToString(),
@@ -951,7 +956,7 @@ bool primaryOwnsOperation = true)
         bool waiting = resultPending && elapsed < window;
         knowledge.ObserveIntuitionUse(confirmed, waiting);
         if (confirmed && resultPending && !waiting && PendingIntuition.TryMarkOverdueRecorded())
-            RecordReplayEvent("current-intuition-evidence-overdue", new
+            RecordReplayEvent?.Invoke("current-intuition-evidence-overdue", new
             {
                 floor,
                 windowMilliseconds = window,
@@ -976,7 +981,7 @@ bool primaryOwnsOperation = true)
             return;
 
         this.LastObservedRoomIndex = roomIndex;
-        RecordReplayEvent("room-entered", new
+        RecordReplayEvent?.Invoke("room-entered", new
         {
             floor = dd->Floor,
             floorGeneration = this.Generation,
@@ -987,8 +992,8 @@ bool primaryOwnsOperation = true)
     }
 
     private ChestEntry? RecentChest(FloorChestKind kind) => _ctx?.Knowledge.Floor?.ChestLedger.Recent(kind, DateTime.UtcNow);
-    private ChestEntry? ActiveChest => _coordPipeline?.ChestEntityId is { } id &&
-        _ctx?.Knowledge.Floor?.ChestLedger.Entries.TryGetValue(id, out var entry) == true ? entry : null;
+    private ChestEntry? ActiveChest => _siteDriver?.Head is { Kind: ObjectiveSiteKind.ConfirmedChest } chest &&
+        _ctx?.Knowledge.Floor?.ChestLedger.Entries.TryGetValue((uint)chest.ActorId, out var entry) == true ? entry : null;
     internal const uint StrengthStatusId = 687;
     internal const uint SteelStatusId = 1100;
     internal const uint DeepDungeonCurseStatusId = 1087;
@@ -1003,7 +1008,7 @@ bool primaryOwnsOperation = true)
             entry.EntityId == 0 ||
             entry.Kind != FloorChestKind.Gold)
         {
-            RecordReplayEvent("gold-chest-overcap-rejected", new
+            RecordReplayEvent?.Invoke("gold-chest-overcap-rejected", new
             {
                 floor = this.Floor,
                 floorGeneration = this.Generation,
@@ -1014,7 +1019,7 @@ bool primaryOwnsOperation = true)
         }
 
         entry.PendingGoldOvercapSlotIndex = slotIndex.Value;
-        RecordReplayEvent("gold-chest-overcap-correlated", new
+        RecordReplayEvent?.Invoke("gold-chest-overcap-correlated", new
         {
             floor = this.Floor,
             floorGeneration = this.Generation,
@@ -1036,7 +1041,7 @@ bool primaryOwnsOperation = true)
             !stoneRowId.HasValue)
             return;
         entry.PendingSilverOvercapStoneRowId = stoneRowId;
-        RecordReplayEvent("silver-chest-overcap-correlated", new
+        RecordReplayEvent?.Invoke("silver-chest-overcap-correlated", new
         {
             floor = this.Floor,
             floorGeneration = this.Generation,
@@ -1082,7 +1087,7 @@ bool primaryOwnsOperation = true)
         {
             if (_pomanderManager.GetCount(slot) < 3)
             {
-                entry.PendingGoldOvercapSlotIndex = null;
+                entry.CapacityFreed();
                 return Coord.ChestOvercapProgress.Ready;
             }
             if (itemPending) return Coord.ChestOvercapProgress.Waiting;
@@ -1096,7 +1101,7 @@ bool primaryOwnsOperation = true)
         {
             if (SiteSearchBoundary.ReadStoneCount(dd) < 3)
             {
-                entry.PendingSilverOvercapStoneRowId = null;
+                entry.CapacityFreed();
                 return Coord.ChestOvercapProgress.Ready;
             }
             if (itemPending) return Coord.ChestOvercapProgress.Waiting;
@@ -1226,7 +1231,8 @@ bool primaryOwnsOperation = true)
             SerenityUsable = !UsesProgressionItemPolicy &&
                 FloorItemExecutor.CanUsePomanderOnFloor(FloorInitPlanner.SerenityPomanderSlotIndex, dd) &&
                 IsPomanderAvailableForFloorUse(FloorInitPlanner.SerenityPomanderSlotIndex),
-            RaisingUsable = pomandersUsableThisFloor && IsPomanderAvailableForFloorUse(FloorInitPlanner.RaisingPomanderSlotIndex),
+            RaisingUsable = (DungeonId != 3 || OrthosItemBudget.AllowRaising(Floor,
+                _pomanderManager.GetCount(FloorInitPlanner.RaisingPomanderSlotIndex), _ctx!.FarmingPlan?.Mode)) && pomandersUsableThisFloor && IsPomanderAvailableForFloorUse(FloorInitPlanner.RaisingPomanderSlotIndex),
             AffluenceActive = _pomanderManager.IsActive(FloorInitPlanner.AffluencePomanderSlotIndex),
             RaisingActive = _pomanderManager.IsActive(FloorInitPlanner.RaisingPomanderSlotIndex),
             HasStrengthStatus = HasLocalPlayerStatus(StrengthStatusId),
@@ -1250,7 +1256,8 @@ bool primaryOwnsOperation = true)
             SteelUsable = CombatBuffUsable(FloorInitPlanner.SteelPomanderSlotIndex, allowStatusOverlap),
             PurityUsable = IsPomanderAvailableForFloorUse(FloorInitPlanner.PurityPomanderSlotIndex),
             SerenityUsable = !UsesProgressionItemPolicy && IsPomanderAvailableForFloorUse(FloorInitPlanner.SerenityPomanderSlotIndex),
-            RaisingUsable = IsPomanderAvailableForFloorUse(FloorInitPlanner.RaisingPomanderSlotIndex),
+            RaisingUsable = (DungeonId != 3 || OrthosItemBudget.AllowRaising(Floor,
+                _pomanderManager.GetCount(FloorInitPlanner.RaisingPomanderSlotIndex), _ctx!.FarmingPlan?.Mode)) && IsPomanderAvailableForFloorUse(FloorInitPlanner.RaisingPomanderSlotIndex),
             AffluenceActive = _pomanderManager.IsActive(FloorInitPlanner.AffluencePomanderSlotIndex),
             RaisingActive = _pomanderManager.IsActive(FloorInitPlanner.RaisingPomanderSlotIndex),
             HasStrengthStatus = HasLocalPlayerStatus(StrengthStatusId),
@@ -1260,7 +1267,7 @@ bool primaryOwnsOperation = true)
             AllowStatusOverlap = allowStatusOverlap,
             FlightUsable = (!UsesProgressionItemPolicy || allowStatusOverlap) &&
                 IsPomanderAvailableForFloorUse(FloorInitPlanner.FlightPomanderSlotIndex),
-            FortuneUsable = IsPomanderAvailableForFloorUse(FloorInitPlanner.FortunePomanderSlotIndex),
+            FortuneUsable = DungeonId != 3 && IsPomanderAvailableForFloorUse(FloorInitPlanner.FortunePomanderSlotIndex),
             HasteUsable = (!UsesProgressionItemPolicy || allowStatusOverlap) &&
                 dd != null && dd->DeepDungeonId == 4 && CombatBuffUsable(FloorInitPlanner.HastePomanderSlotIndex, allowStatusOverlap),
             FlightActive = _pomanderManager.IsActive(FloorInitPlanner.FlightPomanderSlotIndex) ||
@@ -1400,6 +1407,13 @@ bool primaryOwnsOperation = true)
     internal unsafe void ResolvePendingFloorItemUse(InstanceContentDeepDungeon* dd)
     {
         if (this.Items.ResolvePending(dd) is not { } resolution) return;
+        if (_reliefOrigin is { } origin && ReferenceEquals(origin.Request, resolution.Pending))
+        {
+            _reliefOrigin = null;
+            if (resolution.Decision == FloorItemUseConfirmationDecisionKind.Exhausted)
+                _siteSearch?.ReportWorkOutcome(origin.Token, origin.Site, SiteWorkOutcome.Failed,
+                    FailureKind.InventoryUnconfirmed, null);
+        }
         if (resolution.Decision == FloorItemUseConfirmationDecisionKind.Confirmed)
             ApplyConfirmedFloorItemUse(dd, resolution.Pending, resolution.CurrentCount);
         else if (resolution.Decision == FloorItemUseConfirmationDecisionKind.Exhausted)
@@ -1430,7 +1444,7 @@ bool primaryOwnsOperation = true)
 
             Service.Log.Info(
                 $"[FloorPhase] Confirmed pomander slot {slotIndex} use ({pending.Reason}) on floor {dd->Floor}");
-            RecordReplayEvent("pomander-used", new
+            RecordReplayEvent?.Invoke("pomander-used", new
             {
                 floor = dd->Floor,
                 slotIndex,
@@ -1477,7 +1491,7 @@ bool primaryOwnsOperation = true)
             };
             Service.Log.Info(
                 $"[FloorPhase] Confirmed stone {stoneId} use ({pending.Reason}) in dungeon {dd->DeepDungeonId} floor {dd->Floor}");
-            RecordReplayEvent(eventType, new
+            RecordReplayEvent?.Invoke(eventType, new
             {
                 floor = dd->Floor,
                 stoneId,
@@ -1488,7 +1502,7 @@ bool primaryOwnsOperation = true)
             });
         }
 
-        RecordReplayEvent("floor-item-use-confirmed", new
+        RecordReplayEvent?.Invoke("floor-item-use-confirmed", new
         {
             floor = dd->Floor,
             kind = pending.Key.Kind.ToString(),
@@ -1581,7 +1595,7 @@ bool primaryOwnsOperation = true)
             return;
         _seenRunOptionsVersion = version;
         var options = SnapshotRunOptions();
-        RecordReplayEvent("run-options-synchronized", new
+        RecordReplayEvent?.Invoke("run-options-synchronized", new
         {
             floor = dd->Floor,
             phase = _phase.ToString(),
@@ -1600,29 +1614,24 @@ bool primaryOwnsOperation = true)
         _lastGeneralTickAt = now;
         return true;
     }
-    internal bool PassageAttemptActive => _coordPipeline?.CurrentObjective == FloorObjectiveKind.EnterPassage;
+    internal bool PassageAttemptActive => CurrentObjective == FloorObjectiveKind.EnterPassage;
     internal void ResetEngagedTargetProgress()
     {
         _groundPull.Interrupt();
         _coordRecoveryController = null;
-        _ctx.ClearingTargetId = null;
     }
 
-    private CoordPipeline? _coordPipeline;
-    private RealNativeBoundary? _coordReal;
-    // The once-per-decision-tick activity pair — driver, pipeline tick and
+    private FsdChestInteraction? _chests;
+    // The once-per-decision-tick activity pair — driver, execution and
     // channel permissions all read THIS sample, never Service.Condition.
     private Coord.FloorActivity _normalActivity;
-    // The combat controller observes the attack claim selected by the pipeline.
+    // The combat controller observes the selected combat target.
     private CombatPositionRecoveryController? _coordRecoveryController;
     private CombatActionEvidence? _combatActionEvidence;
     // First no-progress failure per floor+work target gets one bounded
     // replay snapshot — dedup key set.
     private readonly HashSet<string> _navFailureReported = new();
     private bool _coordTookOver;
-    // Overcap relief request bound to the attempt that asked for it — the
-    // pending-item channel is one-at-a-time so a reference pair suffices;
-    // the resolution clears THIS attempt, never whichever head is current.
     private Coord.NavBitmap? _navBitmap;
     private Coord.CoverageSet? _coverage;
     private NavigationSurface? _navigation;

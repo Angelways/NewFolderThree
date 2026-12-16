@@ -14,10 +14,13 @@ public sealed partial class FarmingSettings
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public bool? OrthosNormalSummit { get; set; }
 
+    public bool OrthosHoard { get; set; }
+
     public FarmingMode GetMode(uint dungeonId) => dungeonId switch
     {
         1 => PalaceNormalSummit == true ? FarmingMode.NormalSummit : FarmingMode.DeepProgression,
         2 => HeavenOnHighNormalSummit == true ? FarmingMode.NormalSummit : FarmingMode.DeepProgression,
+        3 when OrthosHoard => FarmingMode.Hoard,
         3 => OrthosNormalSummit == true ? FarmingMode.NormalSummit : FarmingMode.DeepProgression,
         _ => Mode
     };
@@ -28,7 +31,7 @@ public sealed partial class FarmingSettings
         {
             case 1: PalaceNormalSummit = mode == FarmingMode.NormalSummit ? true : null; break;
             case 2: HeavenOnHighNormalSummit = mode == FarmingMode.NormalSummit ? true : null; break;
-            case 3: OrthosNormalSummit = mode == FarmingMode.NormalSummit ? true : null; break;
+            case 3: OrthosHoard = mode == FarmingMode.Hoard; OrthosNormalSummit = mode == FarmingMode.NormalSummit ? true : null; break;
             default: Mode = mode; break;
         }
     }
@@ -45,6 +48,7 @@ public sealed partial class FarmingSettings
         if (FreeExploration && mode == FarmingMode.DeepProgression) return GetFreeExplorationPreferences();
         string key = mode switch
         {
+            FarmingMode.Hoard when DungeonId == 3 => "OrthosHoard:Create",
             FarmingMode.Hoard => "Hoard:Create",
             FarmingMode.Aetherpool => "Aetherpool:Prepared",
             FarmingMode.HoardDiscovery => "HoardDiscovery:Prepared",

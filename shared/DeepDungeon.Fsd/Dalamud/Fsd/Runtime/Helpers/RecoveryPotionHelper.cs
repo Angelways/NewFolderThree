@@ -1,96 +1,64 @@
 using System;
+using DeepDungeon.Fsd.Core;
 using DeepDungeon.Fsd.Runtime;
-using DeepDungeon.Fsd.Dalamud;
 using DeepDungeon.Fsd.Dalamud.Actions;
-using DeepDungeon.Fsd.Dalamud.GameState;
 using global::Dalamud.Game.ClientState.Conditions;
 
-namespace DeepDungeon.Fsd.Dalamud.Runtime.Helpers
+namespace DeepDungeon.Fsd.Dalamud.Runtime.Helpers;
+
+internal sealed class RecoveryPotionHelper(FsdSettings configuration)
 {
-	/// <summary>
-	/// Automatic recovery potion usage when HP drops below threshold.
-	/// Extracted from FsdEngine to consolidate all in-duty logic in RunHost.
-	/// </summary>
-	internal sealed class RecoveryPotionHelper
-	{
-		private readonly FsdSettings _configuration;
-		private DateTime _nextAttemptAtUtc = DateTime.MinValue;
-		private DateTime _nextUnavailableLogAtUtc = DateTime.MinValue;
+    private readonly RecoveryPotionPolicy _policy = new();
+    private long _nextDiagnostic;
+    private long _nextReadyCheck;
 
-		public RecoveryPotionHelper(FsdSettings configuration)
-		{
-			_configuration = configuration;
-		}
+    public void Update(in DeepDungeonStateSnapshot state)
+    {
+        if (!configuration.AutoUseRecoveryPotion) return;
+        long now = Environment.TickCount64;
+        try
+        {
+            if (now < _nextReadyCheck || PreEcho.MechanicExecutionState.ActionsBlocked ||
+                Service.Condition[ConditionFlag.BetweenAreas] || Service.Condition[ConditionFlag.BetweenAreas51] ||
+                Service.LocalPlayer is not { IsDead: false } player) return;
 
-		public unsafe void Update(in DeepDungeonStateSnapshot state)
-		{
-			if (!_configuration.AutoUseRecoveryPotion ||
-                MasterPlayer.MechanicRuntime.MechanicExecutionState.ActionsBlocked) return;
-
-			var player = Service.LocalPlayer;
-			if (player == null || player.IsDead || player.MaxHp == 0) return;
-			if (Service.Condition[ConditionFlag.Casting] ||
-			    Service.Condition[ConditionFlag.BetweenAreas] ||
-			    Service.Condition[ConditionFlag.BetweenAreas51])
-				return;
-			var now = DateTime.UtcNow;
-			if (now < _nextAttemptAtUtc) return;
-
-			var hpPercentage = (float)player.CurrentHp / player.MaxHp * 100f;
-            bool maintainDarkRecovery = state is { IsInDuty: true, DungeonId: 4, Floor: 99 } &&
-                Service.Condition[ConditionFlag.InCombat] &&
-                HasDarkEcho(player.StatusList);
-			if (!maintainDarkRecovery && hpPercentage >= _configuration.RecoveryPotionHpThresholdPercent) return;
-
-			if (HasActiveRecoveryBuff(player.StatusList))
+            bool dark = false, recovering = false;
+            foreach (var status in player.StatusList)
             {
-                _nextAttemptAtUtc = now.AddMilliseconds(500);
+                if (status.StatusId == FsdStatusIds.HealthRecovering && status.RemainingTime >= 3f)
+                    recovering = true;
+                if (status.StatusId == PreEcho.Pt99TargetPolicy.DarkStatusId) dark = true;
+            }
+            bool maintain = dark && state is { IsInDuty: true, DungeonId: 4, Floor: 99 } &&
+                Service.Condition[ConditionFlag.InCombat];
+            if (!_policy.Due(now, player.CurrentHp, player.MaxHp, configuration.RecoveryPotionHpThresholdPercent,
+                maintain, recovering, player.IsCasting || Service.Condition[ConditionFlag.Casting])) return;
+            if (!DeepDungeonHelper.TryGetRecoveryPotionForCurrentDungeon(out uint id, out _)) return;
+
+            if (!FsdItemExecutor.IsItemReady(id))
+            {
+                _nextReadyCheck = now + 100;
+                if (now >= _nextDiagnostic)
+                {
+                    _nextDiagnostic = now + 5000;
+                    Service.Log.Debug($"[RecoveryPotion] Waiting for item {id}, HP={player.CurrentHp}/{player.MaxHp}");
+                }
                 return;
             }
-
-			if (!DeepDungeonHelper.TryGetRecoveryPotionForCurrentDungeon(out var potionItemId, out _))
-				return;
-
-			if (!FsdItemExecutor.IsItemReady(potionItemId))
-			{
-				_nextAttemptAtUtc = now.AddMilliseconds(500);
-				if (now >= _nextUnavailableLogAtUtc)
-				{
-					_nextUnavailableLogAtUtc = now.AddSeconds(5);
-                    var manager = FFXIVClientStructs.FFXIV.Client.Game.ActionManager.Instance();
-                    int? count = DeepDungeonLootTracker.TryGetItemCount(potionItemId, out int stock, out _) ? stock : null;
-                    uint? status = manager != null ? manager->GetActionStatus(FFXIVClientStructs.FFXIV.Client.Game.ActionType.Item, potionItemId) : null;
-                    bool offCooldown = manager != null && manager->IsActionOffCooldown(FFXIVClientStructs.FFXIV.Client.Game.ActionType.Item, potionItemId);
-                    Service.Log.Debug($"[RecoveryPotion] Potion {potionItemId} is not ready for use; stock={count}; status={status}; nativeOffCooldown={offCooldown}");
-				}
-				return;
-			}
-
-			_nextAttemptAtUtc = now.AddSeconds(3);
-			if (!FsdItemExecutor.UseItem(potionItemId))
-			{
-				_nextAttemptAtUtc = now.AddSeconds(1);
-			}
-		}
-
-		private static bool HasActiveRecoveryBuff(global::Dalamud.Game.ClientState.Statuses.StatusList statuses)
-		{
-			foreach (var status in statuses)
-			{
-				if (status.StatusId == FsdStatusIds.HealthRecovering && status.RemainingTime >= 3.0f)
-				{
-					return true;
-				}
-			}
-
-			return false;
-		}
-
-        private static bool HasDarkEcho(global::Dalamud.Game.ClientState.Statuses.StatusList statuses)
-        {
-            foreach (var status in statuses)
-                if (status.StatusId == MasterPlayer.MechanicRuntime.Pt99TargetPolicy.DarkStatusId) return true;
-            return false;
+            bool accepted = FsdItemExecutor.UseItem(id);
+            _policy.Attempted(now, accepted);
+            if (accepted || now >= _nextDiagnostic)
+            {
+                _nextDiagnostic = now + 1000;
+                Service.Log.Debug($"[RecoveryPotion] Item={id}, HP={player.CurrentHp}/{player.MaxHp}, accepted={accepted}");
+            }
         }
-	}
+        catch (Exception ex)
+        {
+            _nextReadyCheck = now + 200;
+            if (now < _nextDiagnostic) return;
+            _nextDiagnostic = now + 5000;
+            Service.Log.Warning(ex, "[RecoveryPotion] Could not evaluate potion use, will retry.");
+        }
+    }
 }

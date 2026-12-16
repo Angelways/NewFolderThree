@@ -29,7 +29,7 @@ namespace DeepDungeon.Fsd.Dalamud
         private readonly IRunTelemetryObserver? _runTelemetryObserver;
         private readonly FsdStartAuthorizationCallback? _tryAuthorizeFsdStart;
         private readonly Func<string?>? _fsdStartDenialNoticeProvider;
-        private readonly MasterPlayer.MechanicRuntime.IEncounterSource _encounters;
+        private readonly PreEcho.IEncounterSource _encounters;
         private readonly Func<IBossMovementStrategy>? _spinBossMovementFactory;
         private readonly Action<DeepDungeonStateSnapshot>? _stateObserver;
         private readonly Func<float>? _movementSpeedProvider;
@@ -89,7 +89,7 @@ namespace DeepDungeon.Fsd.Dalamud
 
         internal FsdEngine(
             FsdSettings configuration,
-            MasterPlayer.MechanicRuntime.IEncounterSource encounterSource,
+            PreEcho.IEncounterSource encounterSource,
             FsdExecutionLease executionLease,
             string hostIdentity,
             string hostVersion,
@@ -333,16 +333,14 @@ namespace DeepDungeon.Fsd.Dalamud
             if (_currentInDeepDungeon && _dutyState != null)
             {
                 dutyStateOk = _dutyState.Update(framework);
-                if (dutyStateOk)
-                {
-                    try { _recoveryPotion?.Update(_currentDeepDungeonState); } catch { }
-                }
             }
             else
             {
                 _dutyState?.MarkOutsideDuty();
             }
             RefreshDeepDungeonStateSnapshot();
+            if (dutyStateOk && _currentInDeepDungeon && _currentDeepDungeonState is { IsInDuty: true, IsTransitioning: false })
+                _recoveryPotion?.Update(_currentDeepDungeonState);
 
             if (_restoringAfterReconnect)
             {

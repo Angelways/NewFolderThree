@@ -19,7 +19,7 @@ namespace DeepDungeon.Fsd.Dalamud.Runtime
 	public sealed class RunHost : IDisposable
 	{
 		private readonly FsdSettings _configuration;
-        private readonly MasterPlayer.MechanicRuntime.IEncounterSource _encounters;
+        private readonly PreEcho.IEncounterSource _encounters;
 
 		private RunContext? _context;
 
@@ -47,7 +47,7 @@ namespace DeepDungeon.Fsd.Dalamud.Runtime
 
 		public RunHost(
 			FsdSettings configuration,
-            MasterPlayer.MechanicRuntime.IEncounterSource encounterSource,
+            PreEcho.IEncounterSource encounterSource,
 			DutyState dutyState,
 			NativeDeepDungeonLogMessageSource logMessageSource,
 			IFloorEvidenceObserver? floorEvidenceObserver = null,
@@ -425,7 +425,7 @@ namespace DeepDungeon.Fsd.Dalamud.Runtime
 		{
 			try
 			{
-				_floorController.Update(framework);
+				_floorController.Update();
 			}
 			catch (Exception ex)
 			{
@@ -433,11 +433,7 @@ namespace DeepDungeon.Fsd.Dalamud.Runtime
 				return;
 			}
 		}
-
-			if (assistActive)
-				_floorController.TickCombatChannel(out _);
-
-		}
+	}
 
     private string? _dutyObservationBlock;
 
@@ -672,7 +668,7 @@ namespace DeepDungeon.Fsd.Dalamud.Runtime
 				}
 
 				attemptContext.MarkDutyCompleted();
-				_floorController.RecordReplayEvent("duty-completed", new {
+				attemptContext.RecordDiagnostic?.Invoke("duty-completed", new {
                     attemptGeneration, floor = attemptContext.Duty.Floor,
                     playerAvailable = player != null, playerHp = player?.CurrentHp,
                     inCombat = Service.Condition[global::Dalamud.Game.ClientState.Conditions.ConditionFlag.InCombat] });
