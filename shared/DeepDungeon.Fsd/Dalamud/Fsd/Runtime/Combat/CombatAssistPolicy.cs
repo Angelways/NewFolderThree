@@ -12,7 +12,7 @@ namespace DeepDungeon.Fsd.Dalamud.Runtime.Combat;
 
 /// <summary>
 /// Shared combat-assist policy used by both manual banded farming and FullSelfDelving controllers.
-/// Encapsulates target selection. Attacks are owned by the selected rotation plugin.
+/// Encapsulates target selection. The rotation normally owns attacks, except during Orthos retreat.
 /// Run-scoped state is maintained between calls.
 /// </summary>
 internal sealed class CombatAssistPolicy
@@ -25,8 +25,11 @@ internal sealed class CombatAssistPolicy
     internal ulong SelectedId { get; private set; }
     internal Floor.OrthosGroundPull? GroundPull { get; set; }
 
+    internal (DateTime Frame, ulong Target, bool Retreating) ScatheRequest { get; private set; }
+
     internal void Suspend()
     {
+        ScatheRequest = default;
         GroundPull?.Interrupt();
         // Release only our last selection; a user's unrelated target is not ours.
         if (SelectedId != 0 && Service.TargetManager.Target?.GameObjectId == SelectedId)
@@ -102,6 +105,7 @@ internal sealed class CombatAssistPolicy
 
     public unsafe void Tick(RunContext context, bool isBossFloor, bool passageOpen, bool allowSelection, Floor.FloorCombatPlan? combat)
     {
+        ScatheRequest = default;
         string status;
         try
         {
@@ -178,6 +182,9 @@ internal sealed class CombatAssistPolicy
             var target = choice.Target;
             SelectedId = target?.GameObjectId ?? 0;
             Apply(choice);
+            if (!isBossFloor && GroundPull == null && combat is { InCombat: true, Attack: { } attacker,
+                OrthosRetreat: bool retreating } && SelectedId != 0 && attacker.GameObjectId == SelectedId)
+                ScatheRequest = (Service.Framework.LastUpdateUTC, SelectedId, retreating);
             if (target == null)
             {
                 status = $"{choice.Source}: {(choice.HoldFire ? "hold fire" : "no target")}";
@@ -203,6 +210,7 @@ internal sealed class CombatAssistPolicy
         }
         catch (Exception ex)
         {
+            ScatheRequest = default;
             context.RecordDiagnostic?.Invoke("combat-assist-error", new { error = ex.ToString() });
             Service.Log.Error($"[CombatAssistPolicy] Tick error: {ex}");
         }

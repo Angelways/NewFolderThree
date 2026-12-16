@@ -33,6 +33,7 @@ internal sealed partial class FloorExplorationController : IDisposable
     private readonly OrthosGroundPull _groundPull;
     private readonly OrthosEscape? _escape;
     private bool Retreating { get; set; }
+    internal bool? OrthosRetreat => _escape != null && _navigation is { NeedsSafetyPlan: false } ? Retreating : null;
     internal PullScope Pulls => Retreating ? PullScope.None :
         _escape != null && Service.LocalPlayer is { } player && !_escape.CanRemain(player.Position)
             ? PullScope.SelectedOnly : PullScope.Any;

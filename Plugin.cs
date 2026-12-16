@@ -292,9 +292,10 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
         if (connected)
             _application.Update(framework);
         _movement.Update(connected ? _application.CurrentDeepDungeonState : default);
-        _potdActionBlocker.Update(_application.IsRunActive, connected);
+        bool scathe = _application.UpdateRetreatScathe(connected && _potdActionBlocker.CanReserveSpells);
+        _potdActionBlocker.Update(_application.IsRunActive, connected, scathe);
         _yAxis.Update(connected ? _application.CurrentDeepDungeonState : default);
-        _combatRecovery.Update(_application.IsRunActive, _application.CanRecoverCombat,
+        _combatRecovery.Update(_application.IsRunActive, _application.CanRecoverCombat && !scathe,
             _application.CanStartBossCombat, connected, _application.CurrentDeepDungeonState);
         if (connected)
         {

@@ -42,6 +42,8 @@ internal static class Program
         passed += Run("eureka-orthos-travel-and-job-policy", TestEurekaOrthosTravelAndJobPolicy);
         passed += Run("hoard-hazard-avoidance-priority", TestHoardHazardAvoidancePriority);
         passed += Run("potion-continuous-low-hp", TestContinuingLowHp);
+        passed += Run("orthos-scathe-replay", TestOrthosScatheReplay);
+        passed += Run("orthos-scathe-scope", TestOrthosScatheScope);
         passed += Run("entrance-npc-facing", TestEntranceFacing);
         passed += Run("entrance-before-npc-work", TestEntranceBeforeNpcWork);
         passed += Run("live-potion-threshold", TestLivePotionThreshold);
@@ -173,6 +175,64 @@ internal static class Program
             "Invalid position, rotation or absent horizontal direction cannot authorize interaction.");
     }
 
+
+    private static void TestOrthosScatheReplay()
+    {
+        // EO93, 16:13:12.028. Offsets of navigation samples and ARR Blizzard IV starts, in ms.
+        int[] moves = [25,151,1132,1333,1384,2113,2314,2364,2992,3193,3243,3344,3972,4173,4224,4399,
+            5103,5304,5430,5480,5556,5606,6084,6285,6336,6964,7115,7190,7240,7316,7819,7970,8020,8070,
+            8147,9003,9078,9154,9254,10009,10135,10362,11117,11319,11369,11973,12098,12224,12324,12851];
+        int[] starts = [2007,2586,2762,3465,3616,4395,4621,4747,5652,5828,6004,6558,6734,7337,
+            7538,7713,8192,8369,8498,8972,9375,9703,10584,10760,11591,11741,12446,12646];
+        var policy = new OrthosScathePolicy();
+        int count = 0;
+        int nextGcd = 0;
+        for (int ms = 0; ms <= 12851; ms++)
+        {
+            bool active = policy.Update(ms, 3, 93, 25, 42, moves.Contains(ms));
+            if (starts.Contains(ms))
+                Assert(active && OrthosScathePolicy.CompetesWithScathe(3576), $"Guard Blizzard IV at {ms} ms.");
+            if (active && policy.CanAttempt(ms, false, ms >= nextGcd))
+            {
+                policy.Attempted(ms, true);
+                nextGcd = ms + 2500;
+                count++;
+            }
+        }
+        Assert(count == 6, "Keep casting Scathe on simulated ready GCDs through brief stops.");
+        Assert(policy.Update(14350, 3, 93, 25, 42, false) && !policy.Update(14351, 3, 93, 25, 42, false),
+            "Return the rotation exactly 1.5 s after the last retreat.");
+    }
+
+    private static void TestOrthosScatheScope()
+    {
+        var p = new OrthosScathePolicy();
+        Assert(!p.Update(0, 3, 93, 25, 42, false), "Ordinary combat alone must not take over.");
+        Assert(!p.Update(1, 3, 92, 25, 42, true) && !p.Update(2, 3, 99, 25, 42, true) &&
+            !p.Update(3, 3, 100, 25, 42, true) && !p.Update(4, 4, 93, 25, 42, true) &&
+            !p.Update(5, 3, 93, 31, 42, true) && !p.Update(6, 3, 93, 25, 0, true), "Restrict the scope.");
+        Assert(p.Update(7, 3, 98, 25, 42, true) && !p.Update(8, 3, 98, 25, 43, false),
+            "Do not transfer a reservation to another target.");
+        Assert(p.Update(9, 3, 98, 25, 42, true) && !p.Update(10, 3, 97, 25, 42, false),
+            "Do not transfer across floors.");
+        Assert(p.Update(11, 3, 97, 25, 42, true) && !p.CanAttempt(11, true, true) &&
+            !p.CanAttempt(11, false, false) && p.CanAttempt(11, false, true), "Respect busy and ready states.");
+        p.Attempted(11, false);
+        Assert(!p.CanAttempt(160, false, true) && p.CanAttempt(161, false, true), "Throttle a rejected cast.");
+        p.Attempted(161, true);
+        Assert(!p.CanAttempt(660, false, true), "Do not repeat accepted requests while native state catches up.");
+        p.Reset();
+        Assert(!p.CanAttempt(900, false, true) && !p.Update(901, 3, 97, 25, 42, false),
+            "Stop, gaze, hold fire or unavailable target must clear the reservation.");
+        Assert(p.Update(1000, 3, 97, 25, 42, true) && p.Attempted(1000, false) &&
+            p.Attempted(1150, false) && !p.Attempted(1300, false) && !p.Update(2000, 3, 97, 25, 42, true) &&
+            p.Update(2300, 3, 97, 25, 42, true), "Yield temporarily after repeated dispatch failures.");
+        Assert(new uint[] { 156, 157, 158, 155, 7419, 16506, 7560, 2890 }.All(id =>
+            !OrthosScathePolicy.CompetesWithScathe(id)), "Preserve Scathe, utility, defense, movement and other jobs.");
+        Assert(OrthosAmbientCaster.IsSource(12227) && OrthosAmbientCaster.IsSource(12230) &&
+            OrthosAmbientCaster.QuietSeconds(32931) == 20 && OrthosAmbientCaster.QuietSeconds(32937) == 25,
+            "Keep original escape sources and quiet windows.");
+    }
 
     private static void TestContinuingLowHp()
     {

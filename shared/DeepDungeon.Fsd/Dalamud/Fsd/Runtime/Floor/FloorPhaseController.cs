@@ -314,7 +314,8 @@ namespace DeepDungeon.Fsd.Dalamud.Runtime.Floor
 					case FloorPhase.FloorActive:
 						var plan = combat ?? throw new InvalidOperationException("Missing ordinary floor tactics.");
                         var preference = activeRuntime.UpdateFloorActive(dd, plan);
-                        combat = plan with { Preference = preference, Pulls = activeRuntime.Pulls };
+                        combat = plan with { Preference = preference, Pulls = activeRuntime.Pulls,
+                            OrthosRetreat = activeRuntime.OrthosRetreat };
 						break;
 					case FloorPhase.BossFloor:
 						activeRuntime.Boss.Update(dd);

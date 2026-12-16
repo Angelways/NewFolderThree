@@ -60,8 +60,13 @@ internal sealed unsafe class PotdMachinistActionBlocker : IDisposable
         }
     }
 
-    public void Update(bool runActive, bool connected)
+    // Share the existing action entry points. Never toggle the user's RSR settings for BLM.
+    private long _reserveUntil;
+    public bool CanReserveSpells => _use != null && _useLocation != null && !_disposed;
+
+    public void Update(bool runActive, bool connected, bool scathe)
     {
+        Interlocked.Exchange(ref _reserveUntil, scathe && runActive && connected ? Environment.TickCount64 + 250 : 0);
         bool useRsr = _commands.Commands.ContainsKey("/rsr");
         _useNativeBlock = !useRsr;
         ReadFloor();
@@ -171,7 +176,12 @@ internal sealed unsafe class PotdMachinistActionBlocker : IDisposable
 
     private bool ShouldBlock(ActionManager* self, ActionType type, uint id)
     {
-        if (!_useNativeBlock || type != ActionType.Action)
+        if (type != ActionType.Action)
+            return false;
+        if (Environment.TickCount64 < Interlocked.Read(ref _reserveUntil) &&
+            OrthosScathePolicy.CompetesWithScathe(id))
+            return true;
+        if (!_useNativeBlock)
             return false;
 
         uint adjustedId = id;
@@ -199,6 +209,7 @@ internal sealed unsafe class PotdMachinistActionBlocker : IDisposable
             return;
         if (!_clientState.IsPvP)
             _rsrActions.Restore(Environment.TickCount64);
+        Interlocked.Exchange(ref _reserveUntil, 0);
         _useNativeBlock = false;
         _jobId = 0;
         _dungeonId = 0;

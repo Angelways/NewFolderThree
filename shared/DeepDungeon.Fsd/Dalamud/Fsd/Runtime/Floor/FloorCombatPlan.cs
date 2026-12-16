@@ -17,6 +17,7 @@ internal readonly record struct FloorCombatPlan(bool InCombat, bool PassageOpen,
     IBattleNpc? Attack, bool Urgent, bool NeedsProtection, bool Productive, ulong? Preference = null)
 {
     internal PullScope Pulls { get; init; }
+    internal bool? OrthosRetreat { get; init; }
     internal bool AllowPull => !InCombat && !PassageOpen && Pulls != PullScope.None;
 
     internal static unsafe FloorCombatPlan Observe(RunContext context, ulong sticky, ulong blocked,
