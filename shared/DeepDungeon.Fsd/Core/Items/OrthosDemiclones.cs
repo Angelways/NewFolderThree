@@ -55,16 +55,20 @@ public readonly record struct OrthosDemiclones(int Unei, int Doga, int OnionKnig
         _ => this
     };
 
+    private OrthosDemiclones ReserveBefore91()
+    {
+        // Keep the single strongest for F99, plus at least one more entering F91 (preferring a healer).
+        var after99 = ReserveBest();
+        return after99.Unei > 0 ? after99.WithHealerReserved() : after99.ReserveBest();
+    }
+
     public byte ForBoss(int floor)
     {
         if (floor == 99) return Strongest;
         if (floor < 60 || floor > 90 || floor % 10 != 0) return 0;
-        // Without an onion knight the last Doga belongs to F99. Also save a damage dealer for F90.
-        return AfterBossReserves(floor < 90).WithHealerReserved().Strongest;
+        // Carry at least 2 demiclones into F91 (1 strongest for F99 + 1 healer or second-strongest).
+        return ReserveBefore91().Strongest;
     }
-
-    private OrthosDemiclones AfterBossReserves(bool reserve90) =>
-        reserve90 ? ReserveBest().ReserveBest() : ReserveBest();
 
     public byte ForMobs(in ProgressionItemSnapshot floor, bool survival, bool inCombat)
     {
@@ -77,9 +81,9 @@ public readonly record struct OrthosDemiclones(int Unei, int Doga, int OnionKnig
         // Don't occupy the floor's only summon slot while we can still avoid the dangerous pull.
         if (floor.OrthosPull.Restricted && Unei > 0 && (survival || floor.OrthosPull.PotionsBanned))
             return 0;
-        var surplus = AfterBossReserves(floor.Stage == ProgressionItemStage.Penultimate);
-        if (floor.Stage != ProgressionItemStage.Final || floor.RemainingMobFloors > 1)
-            surplus = surplus.WithHealerReserved();
+        var surplus = floor.Stage == ProgressionItemStage.Penultimate
+            ? ReserveBefore91()
+            : floor.RemainingMobFloors > 1 ? ReserveBest().WithHealerReserved() : ReserveBest();
         if (floor.Pressure == ProgressionFloorPressure.None && surplus.Count < floor.RemainingMobFloors)
             return 0;
         return surplus.Strongest;

@@ -156,7 +156,9 @@ internal sealed partial class DetailedMapCatalogManager : IDisposable
         _deleteCatalogsWhenDisabled = hostOptions.DeleteCatalogsWhenDisabled;
         if (_catalogBaseUri != null)
         {
-            _httpClient = httpMessageHandler == null
+            HttpMessageHandler? effectiveHandler = httpMessageHandler ??
+                DetailedMapHostOptions.CreatePinnedHttpMessageHandler(hostOptions.PinnedCertificateSha256);
+            _httpClient = effectiveHandler == null
                 ? new HttpClient(new HttpClientHandler
                 {
                     AutomaticDecompression =
@@ -164,7 +166,7 @@ internal sealed partial class DetailedMapCatalogManager : IDisposable
                         DecompressionMethods.Deflate |
                         DecompressionMethods.Brotli
                 }, disposeHandler: true)
-                : new HttpClient(httpMessageHandler, disposeHandler: true);
+                : new HttpClient(effectiveHandler, disposeHandler: true);
             _httpClient.Timeout = TimeSpan.FromSeconds(20);
             _httpClient.DefaultRequestHeaders.UserAgent.ParseAdd(
                 "DeepDungeonFsd/2.0");

@@ -52,8 +52,60 @@ internal static class Program
         passed += Run("orthos-item-budget", TestOrthosBudget);
         passed += Run("orthos-stock-and-boss-reserve", TestOrthosClone);
         passed += Run("orthos-fortune-and-raising", TestOrthosSetup);
+        passed += Run("spatial-join-corner-advance", TestSpatialJoinCornerAdvance);
         Console.WriteLine($"NewFolderThree contract tests: {passed} passed");
         return 0;
+    }
+
+    private static void TestSpatialJoinCornerAdvance()
+    {
+        var t0 = new DateTime(2026, 12, 17, 0, 0, 0, DateTimeKind.Utc);
+        var p0 = new Vector2(0f, 0f);
+        var p1 = new Vector2(5f, 0f);
+        var p2 = new Vector2(5f, 5f);
+        var p3 = new Vector2(10f, 5f);
+        var spatialRoute = new EncounterRoute(
+            1, t0, EncounterRouteKind.Ready,
+            [new(p0, 0), new(p1, 0), new(p2, 0), new(p3, 0)],
+            0, 0, 0, "test")
+        {
+            PlanResult = NavigationPlanResult.SpatialPath,
+            Timed = false
+        };
+
+        var follower = new NavigationFollower();
+        follower.Adopt(spatialRoute);
+
+        // Standing 0.0025m from intermediate corner P1 must advance to P2 instead of deadlocking on P1.
+        var nearP1 = new NavigationObservation(new(p1.X - 0.00247f, p1.Y + 0.0004f), Vector2.Zero, t0, default);
+        var cmd = follower.Step(nearP1, new SpatialJoin(new(p1.X, 0, p1.Y), 1, AtVertex: true));
+        Assert(cmd.Kind == NavigationCommandKind.Move && Vector2.Distance(cmd.Target, p2) < 1e-4f && follower.Index == 1,
+            $"Expected Move(P2) when standing inside P1 vertex deadzone, got {cmd.Kind}({cmd.Target}) idx={follower.Index}.");
+
+        // Standing within 0.005m of a mid-segment projection must advance toward segment end P2.
+        follower.Reset();
+        follower.Adopt(spatialRoute);
+        var proj = new Vector2(5f, 1.5f);
+        var nearProj = new NavigationObservation(new(proj.X + 0.005f, proj.Y), Vector2.Zero, t0, default);
+        var cmdProj = follower.Step(nearProj, new SpatialJoin(new(proj.X, 0, proj.Y), 2, AtVertex: false));
+        Assert(cmdProj.Kind == NavigationCommandKind.Move && Vector2.Distance(cmdProj.Target, p2) < 1e-4f,
+            $"Expected Move(P2) when standing inside mid-segment projection deadzone, got {cmdProj.Kind}({cmdProj.Target}).");
+
+        // Standing outside arrival tolerance (0.5m) still steers toward P1.
+        follower.Reset();
+        follower.Adopt(spatialRoute);
+        var farFromP1 = new NavigationObservation(new(p1.X - 0.5f, p1.Y), Vector2.Zero, t0, default);
+        var cmdFar = follower.Step(farFromP1, new SpatialJoin(new(p1.X, 0, p1.Y), 1, AtVertex: true));
+        Assert(cmdFar.Kind == NavigationCommandKind.Move && Vector2.Distance(cmdFar.Target, p1) < 1e-4f,
+            $"Expected Move(P1) when 0.5m away from P1, got {cmdFar.Kind}({cmdFar.Target}).");
+
+        // Timed routes (AOE dodging) must never skip early even if SpatialJoin is supplied.
+        var timedRoute = spatialRoute with { Timed = true };
+        follower.Reset();
+        follower.Adopt(timedRoute);
+        var cmdTimed = follower.Step(nearP1, new SpatialJoin(new(p1.X, 0, p1.Y), 1, AtVertex: true));
+        Assert(cmdTimed.Kind == NavigationCommandKind.Move && Vector2.Distance(cmdTimed.Target, p1) < 1e-4f,
+            $"Timed route must not skip P1 early, got {cmdTimed.Kind}({cmdTimed.Target}).");
     }
 
     private static void TestOrthosSwipeTiming()
@@ -288,6 +340,21 @@ internal static class Program
                 == ProgressionItem.Storms, "Use Storms before removing no-regen.");
         Assert(OrthosItemBudget.Choose(81, new() { ProtectionRequested=true, Steel=new(1,true) }).Item ==
             ProgressionItem.None, "No last steel for a pull.");
+        // Storms is useless on F99: on regen floors require engaged & safe (allowRegenStorms=true),
+        // then spend at full cap on 91-98 or when stock covers remaining mob floors, without overriding Serenity.
+        var calmFinal = new ProgressionItemSnapshot { Stage = ProgressionItemStage.Final };
+        Assert(OrthosItemBudget.Choose(98, calmFinal with { RemainingMobFloors = 1, Storms = new(1, true) }).Item == ProgressionItem.None &&
+            OrthosItemBudget.Choose(91, calmFinal with { RemainingMobFloors = 8, Storms = new(3, true) }, allowRegenStorms: false).Item == ProgressionItem.None &&
+            OrthosItemBudget.Choose(91, calmFinal with { RemainingMobFloors = 8, Storms = new(2, true) }, allowRegenStorms: true).Item == ProgressionItem.None &&
+            OrthosItemBudget.Choose(91, calmFinal with { RemainingMobFloors = 8, Storms = new(3, true) }, allowRegenStorms: true).Item == ProgressionItem.Storms &&
+            OrthosItemBudget.Choose(96, calmFinal with { RemainingMobFloors = 3, Storms = new(3, true) }, allowRegenStorms: true).Item == ProgressionItem.Storms &&
+            OrthosItemBudget.Choose(97, calmFinal with { RemainingMobFloors = 2, Storms = new(2, true) }, allowRegenStorms: true).Item == ProgressionItem.Storms &&
+            OrthosItemBudget.Choose(98, calmFinal with { RemainingMobFloors = 1, Storms = new(1, true) }, allowRegenStorms: true).Item == ProgressionItem.Storms &&
+            OrthosItemBudget.Choose(98, calmFinal with { RemainingMobFloors = 1, Storms = new(1, true), PassageOpen = true }, allowRegenStorms: true).Item == ProgressionItem.None &&
+            OrthosItemBudget.Choose(99, calmFinal with { RemainingMobFloors = 0, Storms = new(3, true) }, allowRegenStorms: true).Item == ProgressionItem.None &&
+            OrthosItemBudget.Choose(91, calmFinal with { RemainingMobFloors = 8, NoNaturalRecovery = true, Storms = new(1, true) }, allowRegenStorms: false).Item == ProgressionItem.Storms &&
+            OrthosItemBudget.Choose(97, heavy with { Storms = new(2, true) }, allowRegenStorms: true).Item == ProgressionItem.Serenity,
+            "Spend regen-floor Storms only after pull & safely before F99, keeping no-regen Storms immediate.");
     }
 
     private static void TestOrthosClone()
@@ -296,11 +363,30 @@ internal static class Program
         var observer = new OrthosStockObservation();
         Assert(!observer.Stable(default, 0) && !observer.Stable(stock, 600) && !observer.Stable(stock, 1000)
             && observer.Stable(stock, 1100) && !observer.Stable(default, 1200), "Reject transient inventories.");
-        Assert(stock.ForBoss(90) == 2 && stock.ForBoss(99) == 3 && stock.ForBoss(100) == 0 &&
-            OrthosItemBudget.SurplusClone(81, stock, false, false) == 0, "Boss reserves.");
+        // Carry at least 2 demiclones into F91 (1 strongest for F99 + 1 healer/second-strongest),
+        // and reserve only the single strongest (OnionKnight > Doga > Unei) for F99.
+        Assert(stock.ForBoss(80) == 2 && stock.ForBoss(90) == 2 && stock.ForBoss(99) == 3 && stock.ForBoss(100) == 0 &&
+            new OrthosDemiclones(0, 1, 1).ForBoss(80) == 0 &&
+            new OrthosDemiclones(0, 1, 1).ForBoss(90) == 0 &&
+            new OrthosDemiclones(1, 0, 1).ForBoss(90) == 0 &&
+            new OrthosDemiclones(2, 0, 0).ForBoss(90) == 0 &&
+            new OrthosDemiclones(0, 1, 2).ForBoss(90) == 2 &&
+            new OrthosDemiclones(2, 0, 1).ForBoss(90) == 1 &&
+            new OrthosDemiclones(0, 0, 1).ForBoss(90) == 0 &&
+            new OrthosDemiclones(0, 1, 0).ForBoss(99) == 2 &&
+            new OrthosDemiclones(1, 0, 0).ForBoss(99) == 1 &&
+            new OrthosDemiclones(0, 1, 1).ForMobs(new() { Stage = ProgressionItemStage.Penultimate, Pressure = ProgressionFloorPressure.Single, RemainingMobFloors = 5 }, false, false) == 0 &&
+            stock.ForMobs(new() { Stage = ProgressionItemStage.Penultimate, Pressure = ProgressionFloorPressure.Single, RemainingMobFloors = 5 }, false, false) == 2 &&
+            OrthosItemBudget.SurplusClone(81, stock, false, false) == 2 &&
+            OrthosItemBudget.SurplusClone(81, new(0, 1, 1), false, false) == 0 &&
+            OrthosItemBudget.SurplusClone(81, new(3, 0, 0), false, false) == 1, "Keep at least 2 into F91 and 1 strongest for F99.");
         var two = new OrthosDemiclones(0, 1, 1);
         Assert(OrthosItemBudget.SurplusClone(94, two, false, false) == 0 &&
             OrthosItemBudget.SurplusClone(95, two, false, false) == 2 &&
+            OrthosItemBudget.SurplusClone(95, new(1, 0, 1), false, false) == 0 &&
+            OrthosItemBudget.SurplusClone(98, new(1, 0, 1), false, false) == 1 &&
+            OrthosItemBudget.SurplusClone(98, new(2, 0, 0), false, false) == 1 &&
+            OrthosItemBudget.SurplusClone(98, new(0, 0, 1), false, false) == 0 &&
             OrthosItemBudget.SurplusClone(98, two, true, false) == 0 &&
             OrthosItemBudget.SurplusClone(98, two, false, true) == 0, "Last floors spend surplus only.");
     }

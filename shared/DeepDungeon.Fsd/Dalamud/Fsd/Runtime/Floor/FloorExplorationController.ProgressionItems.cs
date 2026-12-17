@@ -146,7 +146,19 @@ internal sealed partial class FloorExplorationController
             if (_ctx.AttachedOrthosFloor == Floor && !protectionRequested) clone = 0;
             snapshot = snapshot with { Demiclone = clone };
         }
-        var decision = DungeonId == 3 ? OrthosItemBudget.Choose(Floor, snapshot) : ProgressionItemPolicy.Decide(snapshot);
+        // On floors with natural HP regen, only spend Storms after pulling an enemy and
+        // only when no AOE dodge, hazard escape, preventive retreat or mechanic block is active.
+        bool allowRegenStorms = DungeonId == 3 &&
+            inCombat &&
+            _phase == FloorPhase.FloorActive &&
+            !protectionRequested &&
+            !combat.NeedsProtection &&
+            _navigation?.NeedsSafetyPlan != true &&
+            !CoordEscapeActive &&
+            !Retreating &&
+            (_escape == null || Service.LocalPlayer is not { } stormPlayer || _escape.CanRemain(stormPlayer.Position)) &&
+            !PreEcho.MechanicExecutionState.ActionsBlocked;
+        var decision = DungeonId == 3 ? OrthosItemBudget.Choose(Floor, snapshot, allowRegenStorms) : ProgressionItemPolicy.Decide(snapshot);
         if (decision.Item == ProgressionItem.None)
         {
             RecordProgressionItemDecision(dd, snapshot, decision, clearStone, "hold");

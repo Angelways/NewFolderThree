@@ -82,11 +82,19 @@ public sealed class NavigationFollower
             _lastCorrection = null;
         // The aim can lie inside a segment. Only the actual destination
         // has arrival tolerance, correction and completion semantics.
+        // If already standing on the joined intermediate point (within arrival
+        // tolerance for a vertex, or the input deadzone for a mid-segment projection)
+        // on an untimed spatial route, fall through to the waypoint-advancement loop
+        // instead of returning a zero-input Move to the current position.
+        // Timed routes (AOE dodging) keep exact timing and never skip early.
         if (spatial is { } join)
         {
-            _index = join.SegmentEnd - 1;
-            if (join.Next < points.Length)
-                return new(NavigationCommandKind.Move, new(join.Aim.X, join.Aim.Z));
+            _index = Math.Max(0, join.SegmentEnd - 1);
+            var aim = new Vector2(join.Aim.X, join.Aim.Z);
+            float tolerance = join.AtVertex ? Arrival : 0.02f;
+            if (join.Next < points.Length &&
+                (route.Timed || Vector2.DistanceSquared(observation.Position, aim) > tolerance * tolerance))
+                return new(NavigationCommandKind.Move, aim);
         }
         Vector2? correction = null;
         for (; _index + 1 < points.Length; ++_index)

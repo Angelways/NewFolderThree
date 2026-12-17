@@ -323,6 +323,7 @@ namespace DeepDungeon.Fsd.Dalamud
                 GetSelectedDetailedMapScenarioKey();
             _detailedMapCatalogManager.Update(
                 _configuration.UseDetailedMap &&
+                (_detailedMapHostOptions.IsDetailedMapAllowed?.Invoke() ?? true) &&
                 _detailedMapCatalogManager.HasUsableDetailedMap,
                 selectedDetailedMapScenario,
                 _ddHost?.FsdActive == true);

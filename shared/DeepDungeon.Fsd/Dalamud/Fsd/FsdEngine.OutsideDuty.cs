@@ -40,8 +40,11 @@ namespace DeepDungeon.Fsd.Dalamud
                 return false;
             }
 
+            bool effectiveUseDetailedMap =
+                (useDetailedMap ?? _configuration.UseDetailedMap) &&
+                (_detailedMapHostOptions.IsDetailedMapAllowed?.Invoke() ?? true);
             if (!_detailedMapCatalogManager.TryAcquireRunSnapshot(
-                    useDetailedMap ?? _configuration.UseDetailedMap,
+                    effectiveUseDetailedMap,
                     detailedMapScenarioKey,
                     out DetailedMapRunSnapshot detailedMapSnapshot,
                     out error))

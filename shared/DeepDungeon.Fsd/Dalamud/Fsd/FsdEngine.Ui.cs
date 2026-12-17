@@ -458,16 +458,18 @@ namespace DeepDungeon.Fsd.Dalamud
 				_detailedMapCatalogManager.ResolveScenarioKey(GetSelectedDetailedMapScenarioKey());
 			bool supported = scenarioKey != null;
 			bool serviceConfigured = _detailedMapCatalogManager.HasUsableDetailedMap;
-			bool enabled = supported && serviceConfigured && _configuration.UseDetailedMap;
+			bool communityEnabled = _detailedMapHostOptions.IsDetailedMapAllowed?.Invoke() ?? true;
+			bool canUseDetailedMap = supported && serviceConfigured && communityEnabled;
+			bool enabled = canUseDetailedMap && _configuration.UseDetailedMap;
 			DetailedMapCatalogStatusSnapshot? status =
-				supported && serviceConfigured && _configuration.UseDetailedMap
+				enabled
 					? _detailedMapCatalogManager.GetStatus(
 						enabled: true,
 						scenarioKey)
 					: null;
 
 			ImGui.Spacing();
-			ImGui.BeginDisabled(!supported || !serviceConfigured || ProgressionPauseLocked);
+			ImGui.BeginDisabled(!canUseDetailedMap || ProgressionPauseLocked);
 			if (ImGui.Checkbox("使用詳細地圖##fsdDetailedMap", ref enabled))
 			{
 				_configuration.UseDetailedMap = enabled;
@@ -484,9 +486,9 @@ namespace DeepDungeon.Fsd.Dalamud
 			{
 				string detailedMapTooltip = !serviceConfigured
 					? DetailedMapHostOptions.NoOnlineCatalogServiceMessage
-					: _detailedMapHostOptions.ContributesAnonymousEvidence
-					? "深宮寶藏存在某些規律，使用這些經驗以加速探索。啟用該項目會下載該層級的詳細地圖，並上傳深宮信息以共建。上傳內容不含個人標識。"
-					: "深宮寶藏存在某些規律，使用這些經驗以加速探索。";
+					: !communityEnabled
+					? "請先於「說明」分頁勾選「啟用社群共創詳細地圖服務」後才能使用詳細地圖。"
+					: "深宮地圖與寶藏存在某種規律，啟用詳細地圖以實現更精準的挖寶。";
 				ImGui.BeginTooltip();
 				ImGui.PushTextWrapPos(
 					ImGui.GetFontSize() * 32f);
@@ -515,6 +517,12 @@ namespace DeepDungeon.Fsd.Dalamud
 			if (!serviceConfigured)
 			{
 				ImGui.TextWrapped(DetailedMapHostOptions.NoOnlineCatalogServiceMessage);
+				return;
+			}
+
+			if (!communityEnabled)
+			{
+				ImGui.TextWrapped("請先於「說明」分頁勾選「啟用社群共創詳細地圖服務」後才能選擇此項。");
 				return;
 			}
 

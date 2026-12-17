@@ -19,6 +19,9 @@ internal sealed class NewFolder3BuildCapabilities
     public bool ContributesAnonymousEvidence { get; init; }
     public bool DeleteCatalogsWhenDisabled { get; init; }
     public bool SupportsControlledPtSurvey { get; init; }
+    public string? ServerCertificateSha256 { get; init; }
+    public string? CatalogSigningKeyId { get; init; }
+    public string? CatalogSigningPublicKeySpkiBase64 { get; init; }
     public NewFolder3AccessGateFactory? CreateAccessGate { get; init; }
 
     public bool HasOnlineCatalogService => DetailedMapCatalogEndpoint != null;
@@ -61,14 +64,18 @@ internal static partial class NewFolder3BuildProfile
         return new NewFolder3AllowAllAccessGate();
     }
 
-    internal static DetailedMapHostOptions CreateDetailedMapHostOptions()
+    internal static DetailedMapHostOptions CreateDetailedMapHostOptions(Func<bool>? isDetailedMapAllowed = null)
     {
         NewFolder3BuildCapabilities capabilities = Capabilities;
         return new DetailedMapHostOptions(
             capabilities.DetailedMapCatalogEndpoint,
             contributesAnonymousEvidence: capabilities.ContributesAnonymousEvidence,
             deleteCatalogsWhenDisabled: capabilities.DeleteCatalogsWhenDisabled,
-            supportsControlledPtSurvey: capabilities.SupportsControlledPtSurvey);
+            supportsControlledPtSurvey: capabilities.SupportsControlledPtSurvey)
+        {
+            PinnedCertificateSha256 = capabilities.ServerCertificateSha256,
+            IsDetailedMapAllowed = isDetailedMapAllowed
+        };
     }
 
     /// <summary>

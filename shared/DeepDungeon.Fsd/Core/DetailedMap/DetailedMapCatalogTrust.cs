@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+
 namespace DeepDungeon.Fsd.Core;
 
 public static class DetailedMapCatalogTrust
@@ -10,14 +12,28 @@ public static class DetailedMapCatalogTrust
     private static readonly byte[] SubjectPublicKeyInfo =
         Convert.FromBase64String(SubjectPublicKeyInfoBase64);
 
+    private static readonly ConcurrentDictionary<string, byte[]> TrustedKeys = new(StringComparer.Ordinal)
+    {
+        [KeyId] = SubjectPublicKeyInfo
+    };
+
+    public static void RegisterTrustedKey(string keyId, string subjectPublicKeyInfoBase64)
+    {
+        if (string.IsNullOrWhiteSpace(keyId) || keyId.Length > 64)
+            throw new ArgumentException("Catalog signing keyId is invalid.", nameof(keyId));
+        if (string.IsNullOrWhiteSpace(subjectPublicKeyInfoBase64))
+            throw new ArgumentException("Catalog signing public key is required.", nameof(subjectPublicKeyInfoBase64));
+        TrustedKeys[keyId] = Convert.FromBase64String(subjectPublicKeyInfoBase64);
+    }
+
     public static bool Verify(
         ReadOnlySpan<byte> canonicalCatalog,
         DetailedMapCatalogSignature signature) =>
-        string.Equals(signature.KeyId, KeyId, StringComparison.Ordinal) &&
+        TrustedKeys.TryGetValue(signature.KeyId, out byte[]? key) &&
         DetailedMapCatalogContract.Verify(
             canonicalCatalog,
             signature,
-            SubjectPublicKeyInfo);
+            key);
 
     public static byte[] ExportSubjectPublicKeyInfo() =>
         [.. SubjectPublicKeyInfo];

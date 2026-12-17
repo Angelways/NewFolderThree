@@ -1,11 +1,16 @@
+using System.Net.Http;
+using System.Numerics;
 using Dalamud.Interface.Windowing;
 using Dalamud.Bindings.ImGui;
+using Dalamud.Utility;
 using DeepDungeon.Fsd.Dalamud;
 
 namespace NewFolderThree;
 
 internal sealed class FsdWindow : Window
 {
+    private const string BeginnerGuideUrl = "https://github.com/Angelways/DalamudPlugins/blob/main/Docx/NewFolderThree%E4%BD%BF%E7%94%A8%E6%95%99%E7%A8%8B.md";
+
     private readonly FsdApplication _application;
     private readonly YAxisAdjustController _yAxis;
     private readonly CombatRecovery _combatRecovery;
@@ -13,6 +18,10 @@ internal sealed class FsdWindow : Window
     private readonly Configuration _configuration;
     private readonly DeepDungeonSpeedController _potdSpeed;
     private readonly DeepDungeonMovementController _movement;
+    private volatile bool _communityConnected;
+    private int _probeInFlight;
+    private long _nextProbeTick;
+    private string? _tutorialOpenError;
 
     public FsdWindow(FsdApplication application, YAxisAdjustController yAxis,
         CombatRecovery combatRecovery, ReconnectController reconnect,
@@ -35,6 +44,10 @@ internal sealed class FsdWindow : Window
 
         if (ImGui.BeginTabItem("說明"))
         {
+            DrawTutorialButton();
+            ImGui.Spacing();
+            ImGui.Separator();
+            ImGui.Spacing();
             _application.DrawCompanionSettings();
             ImGui.Spacing();
             ImGui.Separator();
@@ -170,22 +183,130 @@ internal sealed class FsdWindow : Window
         }
     }
 
+    private void DrawTutorialButton()
+    {
+        if (ImGui.Button("打開新手教程"))
+        {
+            try
+            {
+                Util.OpenLink(BeginnerGuideUrl);
+                _tutorialOpenError = null;
+            }
+            catch (Exception)
+            {
+                _tutorialOpenError = $"無法自動打開瀏覽器，請手動前往：{BeginnerGuideUrl}";
+            }
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("在瀏覽器中打開線上新手教程");
+        if (!string.IsNullOrEmpty(_tutorialOpenError))
+        {
+            ImGui.Spacing();
+            ImGui.TextColored(new Vector4(1f, 0.45f, 0.45f, 1f), _tutorialOpenError);
+        }
+    }
+
     private void DrawTelemetryDisclosure()
     {
-        ImGui.Text("社群共創遙測與證據上傳");
+        ImGui.Text("社群共創詳細地圖服務");
         bool telemetryEnabled = _configuration.CommunityTelemetryEnabled;
-        if (ImGui.Checkbox("啟用社群共創遙測與地圖證據上傳", ref telemetryEnabled))
+        if (ImGui.Checkbox("啟用社群共創詳細地圖服務", ref telemetryEnabled))
         {
             _configuration.CommunityTelemetryEnabled = telemetryEnabled;
-            _configuration.SavePluginConfig();
+            if (!telemetryEnabled)
+            {
+                _communityConnected = false;
+                _nextProbeTick = 0;
+                if (_configuration.Fsd.UseDetailedMap)
+                {
+                    _configuration.Fsd.UseDetailedMap = false;
+                    _configuration.Save(_configuration.Fsd);
+                }
+                else
+                {
+                    _configuration.SavePluginConfig();
+                }
+            }
+            else
+            {
+                _nextProbeTick = 0;
+                _configuration.SavePluginConfig();
+            }
         }
+        ImGui.SameLine();
+        ImGui.TextDisabled("(?)");
+        if (ImGui.IsItemHovered())
+        {
+            ImGui.BeginTooltip();
+            ImGui.PushTextWrapPos(ImGui.GetFontSize() * 28f);
+            ImGui.TextUnformatted("啟用時將以隨機匿名識別碼上傳不含角色、帳號或伺服器資訊的深宮地圖證據；取消勾選即立即停用並同時關閉「使用詳細地圖」。");
+            ImGui.PopTextWrapPos();
+            ImGui.EndTooltip();
+        }
+        ImGui.TextWrapped("深宮地圖與寶藏存在某種規律，加入社群共創開啟完善詳細地圖服務。");
+
         var capabilities = NewFolder3BuildProfile.Capabilities;
-        bool hasEndpoint = capabilities.HasCommunityEvidenceUpload ||
+        bool hasEndpoint = capabilities.HasOnlineCatalogService ||
+            capabilities.HasCommunityEvidenceUpload ||
             capabilities.HasUsageTelemetry ||
             capabilities.HasLongRunLogUpload;
-        ImGui.TextWrapped(hasEndpoint
-            ? "狀態：本構建已配置社群端點；啟用時將以隨機匿名安裝識別碼上傳每日使用次數、精細地圖點位證據及長耗時／異常寶藏的脫敏回放日誌（不包含角色、帳號或伺服器資訊），取消勾選即立即停用。"
-            : "狀態：目前公開構建未配置遠端上傳端點（離線模式），不會向外部伺服器傳送資料；若未來載入配置了社群端點的構建，可隨時透過上方開關停用。");
+        if (telemetryEnabled && hasEndpoint)
+            TriggerCommunityHealthProbe(capabilities);
+        else
+            _communityConnected = false;
+
+        ImGui.TextUnformatted("狀態：");
+        ImGui.SameLine(0f, 0f);
+        if (_communityConnected)
+            ImGui.TextColored(new Vector4(0.35f, 0.85f, 0.55f, 1f), "已連接");
+        else
+            ImGui.TextDisabled("未連接");
+    }
+
+    private void TriggerCommunityHealthProbe(NewFolder3BuildCapabilities capabilities)
+    {
+        long now = Environment.TickCount64;
+        if (now < Volatile.Read(ref _nextProbeTick))
+            return;
+        if (Interlocked.CompareExchange(ref _probeInFlight, 1, 0) != 0)
+            return;
+
+        Uri? baseUri = capabilities.DetailedMapCatalogEndpoint ?? capabilities.CommunityEvidenceEndpoint;
+        if (baseUri == null)
+        {
+            Volatile.Write(ref _probeInFlight, 0);
+            _communityConnected = false;
+            return;
+        }
+        var healthUri = new Uri(baseUri, "/healthz");
+        string? pin = capabilities.ServerCertificateSha256;
+        Volatile.Write(ref _nextProbeTick, now + 60_000);
+
+        _ = Task.Run(async () =>
+        {
+            bool ok = false;
+            try
+            {
+                HttpMessageHandler? handler = DetailedMapHostOptions.CreatePinnedHttpMessageHandler(pin);
+                using var client = handler == null
+                    ? new HttpClient()
+                    : new HttpClient(handler, disposeHandler: true);
+                client.Timeout = TimeSpan.FromSeconds(3);
+                using HttpResponseMessage resp = await client.GetAsync(healthUri).ConfigureAwait(false);
+                ok = resp.IsSuccessStatusCode;
+            }
+            catch
+            {
+                ok = false;
+            }
+            finally
+            {
+                _communityConnected = ok;
+                if (!ok)
+                    Volatile.Write(ref _nextProbeTick, Environment.TickCount64 + 15_000);
+                Volatile.Write(ref _probeInFlight, 0);
+            }
+        });
     }
 
 }
