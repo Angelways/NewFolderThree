@@ -34,7 +34,8 @@ public static class MobPullPolicy
     public static bool CanInitiate(FarmingMode? mode, uint dungeonId, int floor, uint nameId)
     {
         // EO guide, red names (row 34's screenshot identifies Orthos Specter).
-        if (dungeonId == 3 && nameId is 12324 or 12322 or 12323 or 12183 or 12185 or 12221 or 12232)
+        // Orthos Ymir (12183) is allowed because its Ice Spikes only reflects physical damage.
+        if (dungeonId == 3 && nameId is 12324 or 12322 or 12323 or 12185 or 12221 or 12232)
             return false;
         // Acheron's Quake (32470) and Rockfin's Aqua Spear (32500) can require cover.
         if (dungeonId == 3 && nameId is 12166 or 12182)

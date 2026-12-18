@@ -42,6 +42,7 @@ namespace DeepDungeon.Fsd.Dalamud
         private int _fsfScenarioIndex = 1;
         private bool _fsfLoopInfinite = false;
         private int _fsfLoopCount = 1;
+        private string? _lastDetailedMapSyncScenario;
         private string? _runLogExportNotice;
         private bool _runLogExportFailed;
         
@@ -321,12 +322,26 @@ namespace DeepDungeon.Fsd.Dalamud
             _fsfScenarioIndex = GetEffectiveScenarioIndex();
             string? selectedDetailedMapScenario =
                 GetSelectedDetailedMapScenarioKey();
-            _detailedMapCatalogManager.Update(
+            bool detailedMapEnabled =
                 _configuration.UseDetailedMap &&
                 (_detailedMapHostOptions.IsDetailedMapAllowed?.Invoke() ?? true) &&
-                _detailedMapCatalogManager.HasUsableDetailedMap,
-                selectedDetailedMapScenario,
-                _ddHost?.FsdActive == true);
+                _detailedMapCatalogManager.HasUsableDetailedMap;
+            bool runActive = _ddHost?.FsdActive == true;
+            if (!runActive && detailedMapEnabled && selectedDetailedMapScenario != null &&
+                !string.Equals(_lastDetailedMapSyncScenario, selectedDetailedMapScenario, StringComparison.Ordinal))
+            {
+                if (_detailedMapCatalogManager.RetryUpdate(true, selectedDetailedMapScenario, false))
+                    _lastDetailedMapSyncScenario = selectedDetailedMapScenario;
+            }
+            else
+            {
+                if (!runActive)
+                    _lastDetailedMapSyncScenario = detailedMapEnabled ? selectedDetailedMapScenario : null;
+                _detailedMapCatalogManager.Update(
+                    detailedMapEnabled,
+                    selectedDetailedMapScenario,
+                    runActive);
+            }
 
             bool dutyStateOk = true;
 

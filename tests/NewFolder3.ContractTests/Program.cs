@@ -53,8 +53,90 @@ internal static class Program
         passed += Run("orthos-stock-and-boss-reserve", TestOrthosClone);
         passed += Run("orthos-fortune-and-raising", TestOrthosSetup);
         passed += Run("spatial-join-corner-advance", TestSpatialJoinCornerAdvance);
+        passed += Run("orthos-ymir-pull-allowed", TestOrthosYmirPullAllowed);
+        passed += Run("detailed-map-sync-policy", TestDetailedMapSyncPolicy);
         Console.WriteLine($"NewFolderThree contract tests: {passed} passed");
         return 0;
+    }
+
+    private static void TestOrthosYmirPullAllowed()
+    {
+        foreach (FarmingMode mode in Enum.GetValues<FarmingMode>())
+        {
+            Assert(MobPullPolicy.CanInitiate(mode, 3, 45, 12183),
+                $"Orthos Ymir (12183) must be allowed in EO mode {mode}.");
+            Assert(!MobPullPolicy.CanInitiate(mode, 3, 45, 12185),
+                $"Orthos Drake (12185) must remain excluded in EO mode {mode}.");
+        }
+        Assert(MobPullPolicy.CanInitiate(null, 3, 45, 12183),
+            "Orthos Ymir (12183) must be allowed when mode is unspecified.");
+        Assert(!OrthosPullPolicy.IsHeavyEnemy(12183),
+            "Orthos Ymir (12183) must not be classified as a heavy enemy.");
+    }
+
+    private static void TestDetailedMapSyncPolicy()
+    {
+        Assert(DetailedMapCatalogManager.SuccessfulCheckCooldown == TimeSpan.FromHours(6),
+            "Detailed-map update cooldown must be 6 hours.");
+
+        string configRoot = Path.Combine(Path.GetTempPath(), $"nf3-sync-{Guid.NewGuid():N}");
+        try
+        {
+            string pt31 = DetailedMapScenarioCatalog.PilgrimsTraverse31To40.Key;
+            string pt31Root = Path.Combine(configRoot, "DetailedMapCatalogs", pt31);
+            Directory.CreateDirectory(pt31Root);
+            File.WriteAllText(Path.Combine(pt31Root, "check-state.json"),
+                JsonSerializer.Serialize(new { lastSuccessfulCheckUtc = DateTime.UtcNow, latestEtag = "\"test\"" }));
+
+            var requested = new List<string>();
+            var gate = new TaskCompletionSource<System.Net.Http.HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var handler = new RecordingHttpHandler(uri =>
+            {
+                requested.Add(uri.AbsolutePath);
+                return gate.Task;
+            });
+            var options = new DetailedMapHostOptions(
+                new Uri("https://example.invalid/catalog/"),
+                contributesAnonymousEvidence: false,
+                deleteCatalogsWhenDisabled: false,
+                supportsControlledPtSurvey: false);
+            string bundledRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "DetailedMaps"));
+            using var manager = new DetailedMapCatalogManager(configRoot, options, handler,
+                Directory.Exists(bundledRoot) ? bundledRoot : null);
+
+            if (Directory.Exists(bundledRoot))
+            {
+                manager.Update(true, pt31, false);
+                Assert(requested.Count == 0, "Normal Update must respect the 6-hour cooldown after switching scenarios.");
+            }
+
+            Assert(manager.RetryUpdate(true, pt31, false),
+                "RetryUpdate must start an immediate check after switching scenarios even within cooldown.");
+            Assert(manager.RetryUpdate(true, pt31, false),
+                "RetryUpdate must report true while the same scenario check is already in flight.");
+            Assert(!manager.RetryUpdate(true, DetailedMapScenarioCatalog.PilgrimsTraverse21To30.Key, false),
+                "RetryUpdate must report false when switching to another scenario while a check is in flight.");
+
+            gate.SetResult(new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.NotModified));
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            while (DateTime.UtcNow < deadline && requested.Count == 0)
+                Thread.Sleep(10);
+            Assert(requested.Count == 1 && requested[0].EndsWith($"/{pt31}/latest.json", StringComparison.Ordinal),
+                $"Expected one request for {pt31}/latest.json, got: {string.Join(", ", requested)}");
+        }
+        finally
+        {
+            if (Directory.Exists(configRoot)) Directory.Delete(configRoot, recursive: true);
+        }
+    }
+
+    private sealed class RecordingHttpHandler(Func<Uri, Task<System.Net.Http.HttpResponseMessage>> respond)
+        : System.Net.Http.HttpMessageHandler
+    {
+        protected override Task<System.Net.Http.HttpResponseMessage> SendAsync(
+            System.Net.Http.HttpRequestMessage request,
+            CancellationToken cancellationToken) =>
+            respond(request.RequestUri!);
     }
 
     private static void TestSpatialJoinCornerAdvance()

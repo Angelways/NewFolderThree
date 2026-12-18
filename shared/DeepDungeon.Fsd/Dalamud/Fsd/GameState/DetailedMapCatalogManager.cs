@@ -91,8 +91,8 @@ internal sealed partial class DetailedMapCatalogManager : IDisposable
     private const int MaximumCatalogBytes = 2 * 1024 * 1024;
     private const int MaximumSignatureBytes = 16 * 1024;
     private const int MaximumHoardYieldBytes = 4 * 1024 * 1024;
-    private static readonly TimeSpan SuccessfulCheckCooldown =
-        TimeSpan.FromHours(24);
+    internal static readonly TimeSpan SuccessfulCheckCooldown =
+        TimeSpan.FromHours(6);
     private static readonly JsonSerializerOptions LocalJsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -232,7 +232,14 @@ internal sealed partial class DetailedMapCatalogManager : IDisposable
     internal void Update(
         bool enabled,
         string? selectedScenarioKey,
-        bool runActive)
+        bool runActive) =>
+        UpdateCore(enabled, selectedScenarioKey, runActive, forceCheck: false);
+
+    private bool UpdateCore(
+        bool enabled,
+        string? selectedScenarioKey,
+        bool runActive,
+        bool forceCheck)
     {
         ThrowIfDisposed();
 
@@ -249,21 +256,28 @@ internal sealed partial class DetailedMapCatalogManager : IDisposable
             _lastEnabled = false;
             if (_deleteCatalogsWhenDisabled && _activeRun == null)
                 DeleteDownloadedCatalogs();
-            return;
+            return false;
         }
 
         _lastEnabled = true;
+        if (_catalogBaseUri == null ||
+            _httpClient == null ||
+            !IsSupportedScenario(selectedScenarioKey))
+        {
+            return true;
+        }
+
+        if (_checkTask != null)
+            return string.Equals(_checkScenarioKey, selectedScenarioKey, StringComparison.Ordinal);
+
+        if (forceCheck)
+            _manualRetryRequested = true;
+
         bool automaticCheckAllowed =
             string.IsNullOrWhiteSpace(_lastCheckError) &&
             ShouldCheckForUpdate();
-        if (_catalogBaseUri == null ||
-            _httpClient == null ||
-            !IsSupportedScenario(selectedScenarioKey) ||
-            _checkTask != null ||
-            (!_manualRetryRequested && !automaticCheckAllowed))
-        {
-            return;
-        }
+        if (!_manualRetryRequested && !automaticCheckAllowed)
+            return false;
 
         _manualRetryRequested = false;
         bool installedReleaseComplete = IsInstalledReleaseComplete(
@@ -275,18 +289,14 @@ internal sealed partial class DetailedMapCatalogManager : IDisposable
             installedReleaseComplete ? _installedPointer : null,
             installedReleaseComplete ? _latestEtag : null,
             CancellationToken.None);
+        return true;
     }
 
-    internal void RetryUpdate(
+    internal bool RetryUpdate(
         bool enabled,
         string? selectedScenarioKey,
-        bool runActive)
-    {
-        ThrowIfDisposed();
-        if (_checkTask == null)
-            _manualRetryRequested = true;
-        Update(enabled, selectedScenarioKey, runActive);
-    }
+        bool runActive) =>
+        UpdateCore(enabled, selectedScenarioKey, runActive, forceCheck: true);
 
     internal bool TryAcquireRunSnapshot(
         bool useDetailedMap,
