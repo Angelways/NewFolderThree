@@ -62,6 +62,10 @@ namespace DeepDungeon.Fsd.Dalamud.Runtime
         internal string AttemptAbortReason = string.Empty;
         internal int HoardDiscoveries;
         internal string PreparedSaveDescription = string.Empty;
+        internal string EvidenceRunId { get; private set; } = Guid.NewGuid().ToString("N")[..12];
+        internal long PreEntryUtcMs { get; set; }
+        internal long PreEntryServerTime { get; set; }
+        internal int EntrySaveSlot { get; set; } = -1;
 
 		// Status
 		public string StatusLine = string.Empty;
@@ -137,6 +141,10 @@ namespace DeepDungeon.Fsd.Dalamud.Runtime
 		DutyCompletionObserved = false;
 		DutyCompletionSequence = 0;
 		DutyFailureObserved = false;
+		EvidenceRunId = Guid.NewGuid().ToString("N")[..12];
+		PreEntryUtcMs = 0;
+		PreEntryServerTime = 0;
+		EntrySaveSlot = -1;
 		
 		ClearSuppressedCombatTargets();
 		

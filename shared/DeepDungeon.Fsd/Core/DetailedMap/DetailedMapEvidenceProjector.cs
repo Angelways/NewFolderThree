@@ -89,6 +89,8 @@ public static class DetailedMapEvidenceProjector
                 : hoards.Length == 1
                     ? "exact-hoard-observed"
                     : intuitionReason;
+            if (source.InstanceContext is { } instanceContext)
+                terminalReason = $"{terminalReason}|{instanceContext.FormatCompactToken()}";
 
             (DetailedMapTrapScanState trapScanState, DetailedMapRevealSource revealSource) =
                 ResolveTrapScan(source);

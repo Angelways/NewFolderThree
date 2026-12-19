@@ -56,6 +56,7 @@ internal static class Program
         passed += Run("orthos-ymir-pull-allowed", TestOrthosYmirPullAllowed);
         passed += Run("detailed-map-sync-policy", TestDetailedMapSyncPolicy);
         passed += Run("duty-terrain-large-aoe-dodge", TestDutyTerrainLargeAoeDodge);
+        passed += Run("evidence-instance-context-projection", TestEvidenceInstanceContextProjection);
         Console.WriteLine($"NewFolderThree contract tests: {passed} passed");
         return 0;
     }
@@ -1534,6 +1535,72 @@ internal static class Program
 
         Assert(HoardHazardPriorityPolicy.HazardAvoidancePriority < 10,
             "Hazard avoidance priority must strictly outrank normal floor objective priority (10).");
+    }
+
+    private static void TestEvidenceInstanceContextProjection()
+    {
+        var bundle = new FloorEvidenceBundle
+        {
+            CollectorVersion = "3.0.1+test",
+            FloorInstanceId = "0123456789abcdef0123456789abcdef",
+            DungeonId = 3,
+            Floor = 21,
+            FloorSetStart = 21,
+            TerritoryId = 1101,
+            ActiveLayoutIndex = 1,
+            AcquisitionMode = FloorEvidenceAcquisitionMode.NaturalGameplay,
+            RoomBindings =
+            [
+                new FloorRoomBinding { RoomIndex = 7, ConnectionFlags = 15, RoomCenter = new RawWorldPosition(10f, 0f, 10f) },
+                new FloorRoomBinding { RoomIndex = 12, ConnectionFlags = 7, RoomCenter = new RawWorldPosition(20f, 0f, 20f) }
+            ],
+            ExactHoardObservations =
+            [
+                new ExactHoardPositionObservation
+                {
+                    RawWorldPosition = new RawWorldPosition(21f, 0f, 21f),
+                    RoomIndex = 12,
+                    Source = ExactHoardObservationSource.Banded
+                }
+            ],
+            InstanceContext = new FloorInstanceContextObservation
+            {
+                RunId = "abcdef123456",
+                DirectorStartTimestamp = 1797686700,
+                DirectorEndTimestamp = 1797690300,
+                FloorEnterServerTime = 1797686712,
+                FloorEnterUtcMs = 1797686712345,
+                PreEntryUtcMs = 1797686698120,
+                PreEntryServerTime = 1797686698,
+                EntrySaveSlot = 0,
+                SpawnRoomIndex = 7,
+                PassageRoomIndex = 12,
+                HoardCountAtEntry = 0,
+                SafetyActive = false,
+                LayoutInitializationType = 2,
+                WeaponLevel = 99,
+                ArmorLevel = 99,
+                StatusId = 0,
+                BanId = 0,
+                DangerId = 0,
+                MinObjectEntityId = 0x40001a20u
+            }
+        };
+
+        Assert(DetailedMapEvidenceProjector.TryProject(bundle, null, out var projected, out var error) && projected != null,
+            $"EO 21-30 evidence with InstanceContext must project cleanly without a catalog release (error={error}).");
+        Assert(projected!.ScenarioKey == DetailedMapScenarioCatalog.EurekaOrthos21To30.Key,
+            "Projected scenario key must be eo-21-30.");
+        Assert(projected.Terminal.Reason.Contains("|m1:r=abcdef123456,dst=1797686700,det=1797690300,fst=1797686712,", StringComparison.Ordinal) &&
+               projected.Terminal.Reason.Contains(",sp=7,pg=12,hc=0,saf=0,lt=2,sl=0,wl=99,al=99,ef=0.0.0,e0=40001a20", StringComparison.Ordinal),
+            $"Projected Terminal.Reason must preserve compact instance context metadata (got: {projected.Terminal.Reason}).");
+
+        // Verify strict wire round-trip (identical to live NewFolderThreeMapServer ingestion)
+        var batch = DetailedMapEvidenceContract.CreateCanonicalBatch([projected]);
+        byte[] wire = DetailedMapEvidenceContract.SerializeCanonical(batch);
+        var reparsed = DetailedMapEvidenceContract.Parse(wire);
+        Assert(reparsed.Floors.Length == 1 && reparsed.Floors[0].Terminal.Reason == projected.Terminal.Reason,
+            "Strict canonical wire round-trip must succeed cleanly.");
     }
 
     private static void Assert(bool condition, string message)

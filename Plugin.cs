@@ -325,8 +325,9 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
                 _ => null
             };
             bool detailed = _configuration.CommunityTelemetryEnabled && cfg.UseDetailedMap && scenario != null && _application.ActiveDetailedMapReleaseId != null;
+            bool captureEvidence = _configuration.CommunityTelemetryEnabled;
             _communityEvidenceCollector?.ObserveRunState(
-                _application.IsRunActive, detailed, _application.ActiveDetailedMapReleaseId);
+                _application.IsRunActive, captureEvidence, _application.ActiveDetailedMapReleaseId);
             _usageTelemetryCollector?.ObserveRunState(_application.IsRunActive, detailed, scenario);
         }
     }

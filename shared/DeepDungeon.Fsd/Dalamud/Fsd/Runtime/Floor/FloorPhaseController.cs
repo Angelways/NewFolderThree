@@ -588,14 +588,16 @@ namespace DeepDungeon.Fsd.Dalamud.Runtime.Floor
 				try
 				{
 					var roomBindings = FloorEvidenceSession.BuildRoomBindings(dd, normalGraph!.ReachableRooms);
-					_floorRuntime.Survey.OpenEvidenceSession(new FloorEvidenceSession(
+					var evidenceSession = new FloorEvidenceSession(
 						FsdEngineIdentity.InformationalVersion,
 						dd->DeepDungeonId,
 						dd->Floor,
 						Service.ClientState.TerritoryType,
 						dd->ActiveLayoutIndex,
 						FloorEvidenceAcquisitionMode.NaturalGameplay,
-						roomBindings));
+						roomBindings);
+					evidenceSession.SetInstanceContext(FloorEvidenceSession.CaptureInstanceContext(dd, _ctx));
+					_floorRuntime.Survey.OpenEvidenceSession(evidenceSession);
 				}
 				catch (Exception ex)
 				{

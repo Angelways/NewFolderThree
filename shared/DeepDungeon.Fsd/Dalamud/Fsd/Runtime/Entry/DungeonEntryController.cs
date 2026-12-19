@@ -239,7 +239,17 @@ internal sealed class DungeonEntryController : IDisposable
         // Opening the read-only list is safe on a still-matching entrance menu.
         _dispatch.RecordDispatch(now, sent && decision.Action != EntryAction.OpenSaves
             ? new(decision.Action.ToString(), confirmation) : null);
-        if (sent) _lastNativeRequestAt = now;
+        if (sent)
+        {
+            _lastNativeRequestAt = now;
+            if (decision.Action is EntryAction.Commence or EntryAction.Confirm)
+            {
+                ctx.PreEntryUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                try { ctx.PreEntryServerTime = FFXIVClientStructs.FFXIV.Client.System.Framework.Framework.GetServerTime(); }
+                catch { ctx.PreEntryServerTime = 0; }
+                ctx.EntrySaveSlot = SourceSlot;
+            }
+        }
         SetStatus(sent ? decision.Reason : "原生操作未送出；等待重試。");
         ctx.RecordDiagnostic?.Invoke("entry-action", new { action = decision.Action.ToString(), ui.Kind,
             ui.Addon, ui.AddonId, sourceSlot = SourceSlot, floor = SourceFloor, sent });

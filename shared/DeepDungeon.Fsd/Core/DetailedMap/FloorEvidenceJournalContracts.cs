@@ -102,8 +102,41 @@ public sealed class FloorEvidenceBundle
     public FloorObjectVisibilityTransition[] ObjectVisibilityTransitions { get; set; } = [];
     public FloorRoomVisit[] RoomVisits { get; set; } = [];
     public FloorEvidenceCoverage Coverage { get; set; } = new();
+    public FloorInstanceContextObservation? InstanceContext { get; set; }
     public int FinalizedRelativeMilliseconds { get; set; }
     public string TerminationReason { get; set; } = string.Empty;
+}
+
+/// <summary>
+/// Anonymous Deep Dungeon instance timing and topology context captured around duty entry
+/// and floor setup for statistical RNG/hoard-scheduling research. Contains no player,
+/// character, account, or world/server identifiers.
+/// </summary>
+public sealed class FloorInstanceContextObservation
+{
+    public string RunId { get; set; } = string.Empty;
+    public long DirectorStartTimestamp { get; set; }
+    public long DirectorEndTimestamp { get; set; }
+    public long FloorEnterServerTime { get; set; }
+    public long FloorEnterUtcMs { get; set; }
+    public long PreEntryUtcMs { get; set; }
+    public long PreEntryServerTime { get; set; }
+    public int EntrySaveSlot { get; set; } = -1;
+    public int SpawnRoomIndex { get; set; } = -1;
+    public int PassageRoomIndex { get; set; } = -1;
+    public int HoardCountAtEntry { get; set; }
+    public bool SafetyActive { get; set; }
+    public byte LayoutInitializationType { get; set; }
+    public byte WeaponLevel { get; set; }
+    public byte ArmorLevel { get; set; }
+    public byte StatusId { get; set; }
+    public byte BanId { get; set; }
+    public byte DangerId { get; set; }
+    public uint MinObjectEntityId { get; set; }
+
+    public string FormatCompactToken() =>
+        FormattableString.Invariant(
+            $"m1:r={RunId},dst={DirectorStartTimestamp},det={DirectorEndTimestamp},fst={FloorEnterServerTime},futc={FloorEnterUtcMs},eutc={PreEntryUtcMs},est={PreEntryServerTime},sp={SpawnRoomIndex},pg={PassageRoomIndex},hc={HoardCountAtEntry},saf={(SafetyActive ? 1 : 0)},lt={LayoutInitializationType},sl={EntrySaveSlot},wl={WeaponLevel},al={ArmorLevel},ef={StatusId}.{BanId}.{DangerId},e0={MinObjectEntityId:x}");
 }
 
 public sealed class InheritedIntuitionResolutionObservation

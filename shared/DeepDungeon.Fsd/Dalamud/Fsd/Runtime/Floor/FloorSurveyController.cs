@@ -200,6 +200,19 @@ internal sealed class FloorSurveyController : IDisposable
     		sightConfirmed,
     		sightStock,
     		"scheduled-object-evidence-refresh");
+    	session?.ObserveSafetyActive(
+    		_pomanderManager.IsActive(FloorInitPlanner.SafetyPomanderSlotIndex) ||
+    		dd->Items[(int)FloorInitPlanner.SafetyPomanderSlotIndex].IsActive);
+    	if (session != null && snapshot.PassageActors.Count > 0)
+    	{
+    		var centers = _normalGraph?.GetCompleteCenters(dd);
+    		if (centers != null)
+    		{
+    			int passageRoom = RoomGraph.GetRoomIndexForPosition(centers, snapshot.PassageActors[0].Position);
+    			if (passageRoom >= 0)
+    				session.ObservePassageRoom(passageRoom);
+    		}
+    	}
     	session?.ObserveObjectEvidence(dd, snapshot);
 
     var intuitionResolution = _ctx.Knowledge.Floor?.ChatSaysHoard == true

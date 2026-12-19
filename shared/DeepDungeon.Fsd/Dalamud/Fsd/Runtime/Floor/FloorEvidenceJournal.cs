@@ -193,6 +193,73 @@ internal sealed class FloorEvidenceSession
 
     public FloorEvidenceBundle Bundle { get; }
 
+    public void SetInstanceContext(FloorInstanceContextObservation context)
+    {
+        if (_finalized)
+            return;
+        Bundle.InstanceContext = context;
+    }
+
+    public void ObserveSafetyActive(bool active)
+    {
+        if (_finalized || !active || Bundle.InstanceContext == null)
+            return;
+        Bundle.InstanceContext.SafetyActive = true;
+    }
+
+    public void ObservePassageRoom(int roomIndex)
+    {
+        if (_finalized || roomIndex < 0 || Bundle.InstanceContext == null)
+            return;
+        if (Bundle.InstanceContext.PassageRoomIndex < 0)
+            Bundle.InstanceContext.PassageRoomIndex = roomIndex;
+    }
+
+    public static unsafe FloorInstanceContextObservation CaptureInstanceContext(
+        InstanceContentDeepDungeon* dd,
+        RunContext? ctx)
+    {
+        long serverTime = 0;
+        try { serverTime = FFXIVClientStructs.FFXIV.Client.System.Framework.Framework.GetServerTime(); }
+        catch { serverTime = 0; }
+
+        uint minObjEntityId = 0;
+        try
+        {
+            foreach (var obj in Service.GameObjects)
+            {
+                if (obj == null) continue;
+                uint eid = obj.EntityId;
+                if (eid >= 0x40000000u && (minObjEntityId == 0 || eid < minObjEntityId))
+                    minObjEntityId = eid;
+            }
+        }
+        catch { }
+
+        return new FloorInstanceContextObservation
+        {
+            RunId = ctx?.EvidenceRunId ?? string.Empty,
+            DirectorStartTimestamp = dd->DirectorStartTimestamp,
+            DirectorEndTimestamp = dd->DirectorEndTimestamp,
+            FloorEnterServerTime = serverTime,
+            FloorEnterUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            PreEntryUtcMs = ctx?.PreEntryUtcMs ?? 0,
+            PreEntryServerTime = ctx?.PreEntryServerTime ?? 0,
+            EntrySaveSlot = ctx?.EntrySaveSlot ?? -1,
+            SpawnRoomIndex = RoomGraph.GetLocalPlayerRoomIndex(dd),
+            PassageRoomIndex = -1,
+            HoardCountAtEntry = dd->HoardCount,
+            SafetyActive = dd->Items[(int)FloorInitPlanner.SafetyPomanderSlotIndex].IsActive,
+            LayoutInitializationType = dd->LayoutInitializationType,
+            WeaponLevel = dd->WeaponLevel,
+            ArmorLevel = dd->ArmorLevel,
+            StatusId = dd->DeepDungeonStatusId,
+            BanId = dd->DeepDungeonBanId,
+            DangerId = dd->DeepDungeonDangerId,
+            MinObjectEntityId = minObjEntityId
+        };
+    }
+
     public void ObserveInheritedIntuitionResolution(
         InheritedIntuitionResolutionSource source,
         int elapsedMilliseconds,
