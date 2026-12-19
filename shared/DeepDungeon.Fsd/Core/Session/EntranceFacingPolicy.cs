@@ -8,6 +8,10 @@ public static class EntranceFacingPolicy
 {
     // A small tolerance avoids repeated turns due to rotation quantization.
     private const float Tolerance = 5 * MathF.PI / 180;
+    public const int MaxUnconvergedTurnAttempts = 5;
+
+    public static bool ShouldProceedAfterTurnAttempts(int consecutiveAttempts) =>
+        consecutiveAttempts >= MaxUnconvergedTurnAttempts;
 
     public static EntranceFacingAction Decide(Vector3 player, float rotation, Vector3 npc, out float desired)
     {

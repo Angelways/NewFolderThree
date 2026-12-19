@@ -25,6 +25,7 @@ internal sealed class DungeonEntranceTravel(DungeonData dungeon, RunContext cont
     private const long RelayDialogStepDelayMs = 400;
     private const long RelayDialogRetryMs = 2_000;
     private const float DirectWalkHandoffDistance = 5.0f;
+    private static readonly NavigationRange EntranceApproachRange = new(2.0f);
 
     private readonly NavigationHelper _navigation = new(context.Navigator);
     private readonly DirectMovementController _directWalk = new("dungeon entrance travel")
@@ -93,8 +94,7 @@ internal sealed class DungeonEntranceTravel(DungeonData dungeon, RunContext cont
         bool entranceNpcReady = entranceNpc is { IsTargetable: true } && (strictEntranceProximity
             ? EurekaOrthosTravelPolicy.IsWithinStrictNpcDistance(Vector3.Distance(player.Position, entranceNpc.Position))
             : NpcInteractionGuard.InteractionRange.HasArrived(player.Position, entranceNpc.Position));
-        bool atEntrance = entranceNpcReady &&
-            (NavigationRange.Point.HasArrived(player.Position, dungeon.EntrancePosition) || strictEntranceProximity);
+        bool atEntrance = entranceNpcReady;
         if (atEntrance && !mounted && !condition.IsCasting && !condition[ConditionFlag.Mounting])
         {
             _navigation.Cancel();
@@ -146,12 +146,10 @@ internal sealed class DungeonEntranceTravel(DungeonData dungeon, RunContext cont
                 _loggedRoute = true;
                 Service.Log.Info($"[DungeonTravel] Direct entrance route: dungeon={dungeon.DungeonId}, territory={dungeon.TerritoryIdOutside}, destination={dungeon.EntrancePosition}");
             }
-            var walkTarget = NavigationRange.Point.HasArrived(player.Position, dungeon.EntrancePosition) &&
-                entranceNpc is { IsTargetable: true } &&
-                !EurekaOrthosTravelPolicy.IsWithinStrictNpcDistance(Vector3.Distance(player.Position, entranceNpc.Position))
+            var walkTarget = entranceNpc is { IsTargetable: true }
                 ? entranceNpc.Position
                 : dungeon.EntrancePosition;
-            if (NavigationRange.Point.HasArrived(player.Position, walkTarget) && entranceNpc == null)
+            if (entranceNpc is not { IsTargetable: true } && EntranceApproachRange.HasArrived(player.Position, walkTarget))
             {
                 ReleaseDirectWalk();
                 context.StatusLine = "已到達入口座標，等待可互動的 NPC。";
@@ -189,10 +187,12 @@ internal sealed class DungeonEntranceTravel(DungeonData dungeon, RunContext cont
             _loggedRoute = true;
             Service.Log.Info($"[DungeonTravel] Route: dungeon={dungeon.DungeonId}, territory={dungeon.TerritoryIdOutside}, destination={dungeon.EntrancePosition}, mounted={mounted}, teleported={_teleportRequestedAt.HasValue}");
         }
-        var state = _navigation.Navigate(dungeon.EntrancePosition, player.Position);
+        var navTarget = entranceNpc is { IsTargetable: true } ? entranceNpc.Position : dungeon.EntrancePosition;
+        var navRange = entranceNpc is { IsTargetable: true } ? NpcInteractionGuard.InteractionRange : EntranceApproachRange;
+        var state = _navigation.Navigate(navTarget, player.Position, navRange);
         context.StatusLine = $"前往地宮入口：{state}";
         if (state == NavigationState.StuckGiveUp)
-            return Fail($"無法抵達入口座標 {dungeon.EntrancePosition}。");
+            return Fail($"無法抵達入口座標 {navTarget}。");
         if (state == NavigationState.Arrived)
             context.StatusLine = "已到達入口座標，等待可互動的 NPC。";
         return false;
@@ -272,11 +272,10 @@ internal sealed class DungeonEntranceTravel(DungeonData dungeon, RunContext cont
                 }
                 return false;
             }
-            var walkTarget = NavigationRange.Point.HasArrived(playerPos, dungeon.RelayPosition) &&
-                relayNpc is { IsTargetable: true } && !withinStrictRelayNpc
+            var walkTarget = relayNpc is { IsTargetable: true }
                 ? relayNpc.Position
                 : dungeon.RelayPosition;
-            if (NavigationRange.Point.HasArrived(playerPos, walkTarget) && relayNpc == null)
+            if (relayNpc is not { IsTargetable: true } && EntranceApproachRange.HasArrived(playerPos, walkTarget))
             {
                 ReleaseDirectWalk();
                 context.StatusLine = "已到達傳送 NPC 座標，等待可互動的 NPC。";

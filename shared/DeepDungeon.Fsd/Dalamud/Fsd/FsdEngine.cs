@@ -373,7 +373,7 @@ namespace DeepDungeon.Fsd.Dalamud
             // Tick the host to allow entry flows outside duty (FSD mode)
             ValidateExternalSaveCharacter();
             _ddHost?.Update(framework);
-            _camera.Update(_ddHost?.FsdActive == true,
+            _camera.Update(_ddHost?.FsdActive == true && _currentInDeepDungeon,
                 _ddHost?.FloorController.CameraChestPosition, DateTime.UtcNow,
                 _ddHost?.FloorController.BossRequestsNorthCamera == true);
             if (_detailedMapCatalogManager.ActiveRunSnapshot != null &&

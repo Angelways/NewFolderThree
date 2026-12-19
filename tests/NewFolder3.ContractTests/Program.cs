@@ -383,6 +383,10 @@ internal static class Program
             EntranceFacingPolicy.Decide(origin, float.NaN, Vector3.UnitX, out _) == EntranceFacingAction.Wait &&
             EntranceFacingPolicy.Decide(origin, 0, new(float.NaN, 0, 1), out _) == EntranceFacingAction.Wait,
             "Invalid position, rotation or absent horizontal direction cannot authorize interaction.");
+        Assert(!EntranceFacingPolicy.ShouldProceedAfterTurnAttempts(0) &&
+            !EntranceFacingPolicy.ShouldProceedAfterTurnAttempts(EntranceFacingPolicy.MaxUnconvergedTurnAttempts - 1) &&
+            EntranceFacingPolicy.ShouldProceedAfterTurnAttempts(EntranceFacingPolicy.MaxUnconvergedTurnAttempts),
+            "Facing guard must retry up to MaxUnconvergedTurnAttempts before allowing fallback interaction.");
     }
 
 

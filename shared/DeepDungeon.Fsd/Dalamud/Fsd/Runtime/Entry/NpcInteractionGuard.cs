@@ -11,6 +11,10 @@ namespace DeepDungeon.Fsd.Dalamud.Runtime.Entry
 	{
 		public static readonly NavigationRange InteractionRange = new(5.5f, NavigationDistanceMetric.Spatial);
         public static float MaxInteractDistance => InteractionRange.Radius;
+		private const long FacingRetryResetMs = 3_000;
+		private static ulong _facingTargetObjectId;
+		private static int _facingTurnAttempts;
+		private static long _lastFacingTurnAt;
 
 		public static unsafe bool TryInteract(uint baseId, string statusPrefix, out string status, bool requireFacing = false)
 		{
@@ -60,15 +64,39 @@ namespace DeepDungeon.Fsd.Dalamud.Runtime.Entry
 				}
 				if (action == EntranceFacingAction.Turn)
 				{
+					long now = Environment.TickCount64;
+					if (_facingTargetObjectId != npc.GameObjectId || now - _lastFacingTurnAt > FacingRetryResetMs)
+					{
+						_facingTargetObjectId = npc.GameObjectId;
+						_facingTurnAttempts = 0;
+					}
+
 					var manager = NativeActionManager.Instance();
 					if (manager != null)
 					{
 						manager->AutoFaceTargetPosition(&point);
 						((NativeGameObject*)player.Address)->SetRotation(desired);
 					}
-					// Re-read the live rotation and NPC on the next update before interacting.
-					status = "正在面向入口 NPC，等待確認方向。";
-					return false;
+
+					if (!EntranceFacingPolicy.ShouldProceedAfterTurnAttempts(_facingTurnAttempts))
+					{
+						_facingTurnAttempts++;
+						_lastFacingTurnAt = now;
+						// Re-read the live rotation and NPC on the next update before interacting.
+						status = "正在面向入口 NPC，等待確認方向。";
+						return false;
+					}
+
+					// Bounded fallback: if background/game settings prevent rotation from sticking
+					// (e.g. AutoFaceTargetOnAction disabled or unfocused low-FPS overwrite), proceed
+					// to target and interact rather than spinning indefinitely without selecting the NPC.
+					_facingTurnAttempts = 0;
+					_lastFacingTurnAt = 0;
+				}
+				else
+				{
+					_facingTurnAttempts = 0;
+					_lastFacingTurnAt = 0;
 				}
 			}
 
