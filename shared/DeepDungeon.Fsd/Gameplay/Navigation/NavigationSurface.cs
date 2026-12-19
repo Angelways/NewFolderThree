@@ -310,11 +310,12 @@ public sealed partial class NavigationSurface : INavSurface, IDisposable
                 snap, _currentTerrain, speed, ReplanInterval.TotalSeconds, _routeSnapshot))
                 DropRoute();
         }
-        // Keep ownership of the enemy, but suspend the approach while every
-        // attack stand is inside a pending impact. With no native region
-        // queries, evacuation can use the background planner like any dodge.
+        // Keep ownership of the enemy, but suspend the approach during active
+        // floor hazards. With no native region queries, evacuation uses the
+        // unbounded background planner instead of the synchronous frame budget.
         bool covered = region != null && ReferenceEquals(region, AttackRegion) &&
-            snap is { UsesDutyTerrain: true } && region.CoveredByImpact(snap, now);
+            snap is { UsesDutyTerrain: true } &&
+            (snap.RequiresTimedPlanning || region.CoveredByImpact(snap, now));
         if (_attackRangeCovered != covered)
         {
             _attackRangeCovered = covered;
@@ -427,7 +428,7 @@ public sealed partial class NavigationSurface : INavSurface, IDisposable
         }
         if (_observed.MovementLocked || _observed.ForcedMovement)
         { Diag(now, _observed.ForcedMovement ? "native-displacement" : "movement-locked"); return NavigationState.Moving; }
-        var inside = snap == null || snap.Arena.Contains(new PreEcho.Geometry.WPos(playerPos.X, playerPos.Z) - snap.ArenaCenter);
+        var inside = snap == null || snap.UsesDutyTerrain || snap.Arena.Contains(new PreEcho.Geometry.WPos(playerPos.X, playerPos.Z) - snap.ArenaCenter);
         var arrived = !covered && (region?.Holding ?? (inside && new NavigationRange(arrivalRadius).HasArrived(playerPos, dest)));
         Diag(now, arrived ? "holding-in-range" : command.Kind == NavigationCommandKind.Complete ? "replanning" : "waiting-seg");
         if (command.Kind == NavigationCommandKind.Complete && !arrived)

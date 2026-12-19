@@ -151,6 +151,10 @@ public sealed class SDDonut : ShapeDistance
 {
     private readonly float originX, originZ, innerRadius, outerRadius, innerRadiusSq, outerRadiusSq;
 
+    public WPos Center => new(originX, originZ);
+    public float InnerRadius => innerRadius;
+    public float OuterRadius => outerRadius;
+
     public SDDonut(WPos Origin, float InnerRadius, float OuterRadius)
     {
         var origin = Origin;

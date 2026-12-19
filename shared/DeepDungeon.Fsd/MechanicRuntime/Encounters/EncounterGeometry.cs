@@ -96,32 +96,36 @@ public static class EncounterGeometry
 
     internal static bool ArenaSegmentLegal(in EncounterPlanningSnapshot snap, Vector2 from, Vector2 to)
     {
+        var st = snap.StaticObstacles ?? [];
+        if (snap.UsesDutyTerrain && st.Length == 0) return true;
         var edgeLen = (to - from).Length();
         var samples = Math.Max(1, (int)Math.Ceiling(edgeLen / SegmentSpacing));
         var initialOffset = new WPos(from.X, from.Y) - snap.ArenaCenter;
-        var entered = snap.Arena.Contains(initialOffset);
-        if (entered && edgeLen > 0 && snap.Arena is ArenaBoundsCustom custom)
+        var entered = snap.UsesDutyTerrain || snap.Arena.Contains(initialOffset);
+        if (!snap.UsesDutyTerrain && entered && edgeLen > 0 && snap.Arena is ArenaBoundsCustom custom)
         {
             var direction = new WDir(to.X - from.X, to.Y - from.Y) / edgeLen;
             if (custom.Polygon.PolygonCapsuleIntersection(initialOffset, direction, edgeLen, 0)
                 != PolygonShapeRelation.Inside) return false;
-            if (snap.StaticObstacles.Length == 0) return true;
+            if (st.Length == 0) return true;
         }
         var lastOutsideDistance = entered ? 0 : (initialOffset - snap.Arena.ClampToBounds(initialOffset)).Length();
         for (var s = 0; s <= samples; ++s)
         {
             var p = Vector2.Lerp(from, to, s / (float)samples);
             var wp = new WPos(p.X, p.Y);
-            var offset = wp - snap.ArenaCenter;
-            if (snap.Arena.Contains(offset)) entered = true;
-            else
+            if (!snap.UsesDutyTerrain)
             {
-                if (entered) return false;
-                var distance = (offset - snap.Arena.ClampToBounds(offset)).Length();
-                if (distance > lastOutsideDistance + .001f) return false;
-                lastOutsideDistance = distance;
+                var offset = wp - snap.ArenaCenter;
+                if (snap.Arena.Contains(offset)) entered = true;
+                else
+                {
+                    if (entered) return false;
+                    var distance = (offset - snap.Arena.ClampToBounds(offset)).Length();
+                    if (distance > lastOutsideDistance + .001f) return false;
+                    lastOutsideDistance = distance;
+                }
             }
-            var st = snap.StaticObstacles ?? [];
             for (var k = 0; k < st.Length; ++k)
             {
                 if (st[k].Distance(wp) < CollisionMargin)

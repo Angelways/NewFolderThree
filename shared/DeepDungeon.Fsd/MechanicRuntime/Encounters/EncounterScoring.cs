@@ -30,9 +30,12 @@ internal static class EncounterScoring
     public static float GoalCost(in EncounterRouteRequest request, Vector2 point, bool lowerBound = false)
     {
         var cost = GoalDistance(request, point, lowerBound) / request.Speed;
-        var offset = new PreEcho.Geometry.WPos(point.X, point.Y) - request.Snapshot.ArenaCenter;
-        if (!request.Snapshot.Arena.Contains(offset))
-            cost += (offset - request.Snapshot.Arena.ClampToBounds(offset)).Length() / request.Speed;
+        if (!request.Snapshot.UsesDutyTerrain)
+        {
+            var offset = new PreEcho.Geometry.WPos(point.X, point.Y) - request.Snapshot.ArenaCenter;
+            if (!request.Snapshot.Arena.Contains(offset))
+                cost += (offset - request.Snapshot.Arena.ClampToBounds(offset)).Length() / request.Speed;
+        }
         return cost;
     }
     public static PlanScore StaticScore(in EncounterRouteRequest request, Vector2 endpoint,

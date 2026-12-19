@@ -155,17 +155,26 @@ internal sealed class LocalNavigationGrid : INavigationGrid
         var min = center - extent;
         var max = center + extent;
         // The local crop is a performance bound, not a wall. A large circle
-        // can cover every stop in it. Include the rim on every side so a
+        // can cover every stop in it, and a large donut can place its inner
+        // safe circle beyond the crop. Include the relevant safe rim so a
         // corridor can lead out even when the nearest exit is behind a wall.
         foreach (var h in scene.Hazards)
         {
             if (h.Kind != EncounterHazardKind.Impact || h.Activation < now ||
-                h.Shape is not SDCircle circle || circle.Radius < scene.Arena.Radius ||
                 EncounterHazardRules.Clearance(h, position) >= NavigationRange.MovementTolerance) continue;
-            var edge = new Vector2(circle.Radius + h.ClearanceMargin +
-                EncounterHazardRules.PreferredImpactClearance + NavigationRange.MovementTolerance);
-            min = Vector2.Min(min, circle.Center.ToVec2() - edge);
-            max = Vector2.Max(max, circle.Center.ToVec2() + edge);
+            float margin = h.ClearanceMargin + EncounterHazardRules.PreferredImpactClearance + NavigationRange.MovementTolerance;
+            if (h.Shape is SDCircle circle && circle.Radius >= scene.Arena.Radius)
+            {
+                var edge = new Vector2(circle.Radius + margin);
+                min = Vector2.Min(min, circle.Center.ToVec2() - edge);
+                max = Vector2.Max(max, circle.Center.ToVec2() + edge);
+            }
+            else if (h.Shape is SDDonut donut && donut.OuterRadius >= scene.Arena.Radius)
+            {
+                var innerEdge = new Vector2(donut.InnerRadius + margin);
+                min = Vector2.Min(min, donut.Center.ToVec2() - innerEdge);
+                max = Vector2.Max(max, donut.Center.ToVec2() + innerEdge);
+            }
         }
         return previous != null && ReferenceEquals(map, previous._map) && min == previous._min && max == previous._max
             ? previous : new(map, min, max);

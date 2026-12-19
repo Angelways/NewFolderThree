@@ -131,9 +131,10 @@ internal sealed partial class FloorExplorationController
 
     private bool UpdateEscape(NavigationSurface nav, Vector3 player, DateTime now)
     {
-        if (nav.Escape is not { } field || field.Retreat(player, now, Retreating) is not { } exit)
+        if (nav.NeedsSafetyPlan || nav.Escape is not { } field || field.Retreat(player, now, Retreating) is not { } exit)
             return false;
         nav.Escape = null;
+        _idleAnchor = null;
 
         // Keep the site and its budget. A real cast still owns the timed route.
         _groundPull.Interrupt();
@@ -174,7 +175,6 @@ internal sealed partial class FloorExplorationController
             _status = "優先避開危險區域";
             return null;
         }
-        _idleAnchor = null;
         WorkResult result;
         if (defend)
         {
@@ -192,6 +192,8 @@ internal sealed partial class FloorExplorationController
         }
         else
         {
+            if (site.Kind != ObjectiveSiteKind.Quota)
+                _idleAnchor = null;
             var travel = _siteDriver!.HeadTravel;
             var evidence = ObjectEvidence.Current;
             result = site.Kind switch
@@ -267,6 +269,16 @@ internal sealed partial class FloorExplorationController
     private WorkResult WorkQuota(Vector3 player, float dt, in FloorCombatPlan combat)
     {
         if (combat.PassageOpen && !combat.InCombat) return WorkResult.Completed;
+        if (_navigation!.NeedsSafetyPlan)
+        {
+            _quota.Reset();
+            _groundPull.Interrupt();
+            if (combat.Productive && combat.Attack is { } activeEnemy)
+                _coordRecoveryController?.ObserveOutput(_navigation, activeEnemy.GameObjectId);
+            MaintainSafety(player);
+            _status = "優先避開危險區域";
+            return WorkResult.Wait("hazard-avoidance");
+        }
         if (combat.Productive && combat.Attack is { } enemy)
         {
             _quota.Reset();

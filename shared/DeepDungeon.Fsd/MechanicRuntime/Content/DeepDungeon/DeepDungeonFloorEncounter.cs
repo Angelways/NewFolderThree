@@ -9,6 +9,7 @@ internal sealed class DeepDungeonFloorEncounter : EncounterModule
     internal override ExecutionRestrictions Restrictions(EncounterContext context) => _heat.Current(context);
     private readonly Dictionary<ulong, (AOEShape Shape, int Remaining, DateTime Expires)> _followups = [];
     private readonly Dictionary<ulong, (uint Action, AOEShape Shape, bool FollowTarget)> _gazes = [];
+    private WPos? _windowCenter;
 
     internal DeepDungeonFloorEncounter() : base(default, LocalBounds) { }
     internal static bool Supports(ushort content) => content is >= 174 and <= 178 or >= 204 and <= 218 or >= 540 and <= 549
@@ -120,11 +121,30 @@ internal sealed class DeepDungeonFloorEncounter : EncounterModule
         foreach (ref readonly var a in context.Frame.Actors)
             if (a.OID == 0x491B && !a.IsDead && a.TargetId == player.EntityId && (a.Cast == null || a.Cast.TotalTime - a.Cast.ElapsedTime < 1))
                 hazards.Add(new(new SDCircle(EncounterChaseSequence.Position(a), a.HitboxRadius + 5.5f), default, EncounterHazardKind.Persistent, a.EntityId));
-        var center = feet.Rounded(15);
+        // Hold the local window center across 15m grid lines while hazards are active
+        // so long-distance dodges do not oscillate ArenaCenter and cancel background plans.
+        bool hasActiveHazards = hazards.Count > 0 || gazes.Count > 0;
+        WPos center;
+        if (!hasActiveHazards)
+        {
+            center = feet.Rounded(15);
+            _windowCenter = null;
+        }
+        else
+        {
+            if (_windowCenter is not { } held ||
+                MathF.Abs(feet.X - held.X) > 15f || MathF.Abs(feet.Z - held.Z) > 15f)
+                _windowCenter = feet.Rounded(15);
+            center = _windowCenter.Value;
+        }
         // Remote casts (e.g. Orthos Noise) need not interrupt a spatial route.
         // Recheck against the moving local window every capture. Keep the full
         // set for mixed mechanics, which can expand the search beyond it.
-        if (hazards.Count > 0 && AllOutsideWindow(hazards, center)) hazards.Clear();
+        if (hazards.Count > 0 && AllOutsideWindow(hazards, center))
+        {
+            hazards.Clear();
+            if (gazes.Count == 0) _windowCenter = null;
+        }
         return new(context.Frame.Territory, 0, 0, context.Frame.Now, default, 0, false, false, center, LocalBounds, hazards.ToArray(), [], [], [])
         { UsesDutyTerrain = true, Hints = EncounterHintState.Empty with
             { ForbiddenDirections = gazes.ToArray(), LockedFacing = lockedFacing, FacingExpire = facingExpire } };

@@ -55,8 +55,83 @@ internal static class Program
         passed += Run("spatial-join-corner-advance", TestSpatialJoinCornerAdvance);
         passed += Run("orthos-ymir-pull-allowed", TestOrthosYmirPullAllowed);
         passed += Run("detailed-map-sync-policy", TestDetailedMapSyncPolicy);
+        passed += Run("duty-terrain-large-aoe-dodge", TestDutyTerrainLargeAoeDodge);
         Console.WriteLine($"NewFolderThree contract tests: {passed} passed");
         return 0;
+    }
+
+    private static void TestDutyTerrainLargeAoeDodge()
+    {
+        var now = new DateTime(2026, 12, 19, 12, 0, 0, DateTimeKind.Utc);
+        var bounds = new ArenaBoundsSquare(30);
+        var arenaCenter = new WPos(0, 0);
+
+        // 1. ArenaSegmentLegal must not act as an invisible wall on UsesDutyTerrain floors,
+        //    while preserving strict bounds enforcement on boss arenas.
+        var dutySnap = new EncounterPlanningSnapshot(
+            1107, 0, 0, now, default, 0, false, false, arenaCenter, bounds,
+            [new EncounterHazard(new SDCircle(new WPos(8, 0), 30), now.AddSeconds(7.5), EncounterHazardKind.Impact, 1)],
+            [], [], [])
+        { UsesDutyTerrain = true };
+        var bossSnap = dutySnap with { UsesDutyTerrain = false };
+
+        Assert(EncounterGeometry.GeometryLegal(dutySnap, new(29, 0), new(35, 0)),
+            "UsesDutyTerrain must allow escaping across the +/-30m local window crop.");
+        Assert(!EncounterGeometry.GeometryLegal(bossSnap, new(29, 0), new(35, 0)),
+            "Boss arenas (UsesDutyTerrain == false) must still enforce ArenaBounds.");
+
+        // 2. Planning out of a 30m High Voltage circle that crosses the +/-30m LocalBounds edge
+        //    must produce a complete zero-hit route whose handoff steps pass NavigationPlanner.CanStart.
+        var grid = new OpenTestGrid(new(-80, -80), 0.5f, 320, 320);
+        var planner = new NavigationPlanner();
+        var start = new Vector2(7, 0);
+        var hvRoute = planner.Plan(new NavigationRequest(now, start, start, NavigationFollower.Arrival, 6f, grid, dutySnap)
+        {
+            IntervalBudget = null,
+            Observation = new NavigationObservation(start, Vector2.Zero, now, default)
+        }, CancellationToken.None);
+        Assert(hvRoute.Kind == EncounterRouteKind.Ready && hvRoute.Complete && hvRoute.PredictedHits == 0,
+            $"High Voltage (30m) dodge must succeed cleanly (got kind={hvRoute.Kind}, complete={hvRoute.Complete}, hits={hvRoute.PredictedHits}, reason={hvRoute.Reason}).");
+        var follower = new NavigationFollower();
+        follower.Adopt(hvRoute);
+        var crossingObs = new NavigationObservation(new(29.8f, 0), new(6, 0), now.AddSeconds(3.8), default);
+        var crossingCmd = new NavigationCommand(NavigationCommandKind.Move, new(39f, 0));
+        Assert(NavigationPlanner.CanStart(hvRoute, crossingObs, crossingCmd, dutySnap, grid, 6f, 0.1, dutySnap),
+            "CanStart must accept an escape step crossing the +/-30m LocalBounds edge on UsesDutyTerrain.");
+
+        // 3. Planning out of an 8-40m Ring Cannon donut when the caster's inner safe circle lies near/past LocalBounds.
+        var donutCenter = new WPos(34, 0);
+        var donutSnap = new EncounterPlanningSnapshot(
+            1107, 0, 0, now, default, 0, false, false, arenaCenter, bounds,
+            [new EncounterHazard(new SDDonut(donutCenter, 8, 40), now.AddSeconds(4.0), EncounterHazardKind.Impact, 2)],
+            [], [], [])
+        { UsesDutyTerrain = true };
+        var donutStart = new Vector2(20, 0);
+        var donutRoute = planner.Plan(new NavigationRequest(now, donutStart, donutStart, NavigationFollower.Arrival, 6f, grid, donutSnap)
+        {
+            IntervalBudget = null,
+            Observation = new NavigationObservation(donutStart, Vector2.Zero, now, default)
+        }, CancellationToken.None);
+        Assert(donutRoute.Kind == EncounterRouteKind.Ready && donutRoute.Complete && donutRoute.PredictedHits == 0,
+            $"Ring Cannon (8-40m) dodge must reach the inner safe circle even across LocalBounds (got kind={donutRoute.Kind}, complete={donutRoute.Complete}, hits={donutRoute.PredictedHits}, reason={donutRoute.Reason}).");
+    }
+
+    private sealed class OpenTestGrid(Vector2 origin, float pixel, int width, int height) : INavigationGrid
+    {
+        public int Width => width;
+        public int Height => height;
+        public (int x, int y) WorldToGrid(Vector3 point) =>
+            ((int)MathF.Floor((point.X - origin.X) / pixel), (int)MathF.Floor((point.Z - origin.Y) / pixel));
+        public Vector3 GridToWorld(int x, int y) =>
+            new(origin.X + (x + 0.5f) * pixel, 0, origin.Y + (y + 0.5f) * pixel);
+        public bool IsFree(int x, int y) => (uint)x < (uint)width && (uint)y < (uint)height;
+        public bool CanStand(Vector3 position)
+        {
+            var (x, y) = WorldToGrid(position);
+            return IsFree(x, y);
+        }
+        public bool HasStopClearance(Vector3 position) => CanStand(position);
+        public bool CanTraverse(Vector3 from, Vector3 to) => CanStand(from) && CanStand(to);
     }
 
     private static void TestOrthosYmirPullAllowed()

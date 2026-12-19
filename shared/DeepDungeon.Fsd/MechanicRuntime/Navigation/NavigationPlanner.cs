@@ -206,7 +206,7 @@ public sealed class NavigationPlanner
         }
         Solver = "astar"; Work = "search";
         var goal = new Vector3(q.Goal.X, 0, q.Goal.Y);
-        var inside = encounter == null || encounter.Arena.Contains(new WPos(q.Position.X, q.Position.Y) - encounter.ArenaCenter);
+        var inside = encounter == null || encounter.UsesDutyTerrain || encounter.Arena.Contains(new WPos(q.Position.X, q.Position.Y) - encounter.ArenaCenter);
         var range = new NavigationRange(q.GoalRadius);
         if (inside && range.HasArrived(start, goal))
             return new(identity, q.Now, EncounterRouteKind.Ready, [new(q.Position, 0), new(q.Position, .1)], 0, 0, 0, "astar-arrived") { Timed = false };
@@ -345,7 +345,7 @@ public sealed class NavigationPlanner
             if (command.Correction.HasValue && !EncounterGeometry.GeometryLegal(revised, observation.Position, from)) return false;
             if (command.Kind is NavigationCommandKind.Wait or NavigationCommandKind.Complete)
             {
-                if (!revised.Arena.Contains(new WPos(from.X, from.Y) - revised.ArenaCenter) ||
+                if (!revised.UsesDutyTerrain && !revised.Arena.Contains(new WPos(from.X, from.Y) - revised.ArenaCenter) ||
                     !EncounterGeometry.GeometryLegal(revised, from, from)) return false;
                 if (!command.WaitingForReceipt && EncounterHazardRules.Evaluate(revised.Hazards,
                     from, from, 0, untilReplan, observation.At) is not { GeometryValid: true, Hits: 0 }) return false;
