@@ -11,7 +11,10 @@ internal sealed partial class FloorExplorationController
 {
     private const int ChestNavigationFailureLimit = 2;
     private const float ChestNavigationStallSeconds = 12f;
-    private const float ChestMaxServerVerticalGap = 4.0f;
+    // Normal flat-floor chests open reliably even at YOffset=-7m (gap ~7.0m).
+    // Only genuinely elevated ledge chests (e.g. PoTD F164 y=+1.3m with YOffset=-7m -> gap ~8.3m) exceed server vertical reach.
+    private const float ChestMaxServerVerticalGap = 7.6f;
+    private const float ChestSurfaceFallbackDelaySeconds = 1.5f;
     private const float ChestSurfaceSafetyRadius = 14f;
 
     private readonly ChestAttempts _bandedAttempts = new();
@@ -89,7 +92,7 @@ internal sealed partial class FloorExplorationController
         }
 
         attempts.MissingSeconds = 0;
-        if (attempts.ReplySeconds >= timeout || attempts.Dispatches >= 5)
+        if (attempts.ReplySeconds >= timeout)
         {
             ReleaseChestGroundHeight();
             return WorkResult.Failed(FailureKind.InteractionUnconfirmed);
@@ -111,19 +114,23 @@ internal sealed partial class FloorExplorationController
             return pending ? WorkResult.Wait("chest-reply", attempts.ReplySeconds, true) : WorkResult.Travel(travel);
         }
 
-        // Raised-ledge chest protection under negative Y-axis offset (e.g. PoTD F164 ledge chest at y=+1.3m with YOffset=-7m):
-        // if server vertical gap exceeds safe interaction reach, briefly surface when completely safe, otherwise skip cleanly.
+        // Raised-ledge chest fallback under negative Y-axis offset (e.g. PoTD F164 ledge chest at y=+1.3m with YOffset=-7m):
+        // Never interfere with normal flat-floor chests (server gap ~7.0m opens fine without surfacing).
+        // Only if the server vertical gap exceeds 7.6m AND normal interaction has already gone unanswered,
+        // briefly surface when completely safe; otherwise keep normal interaction/timeout untouched.
         float configuredYOffset = CombatPositionNavigation.ConfiguredYOffset;
         bool needsGroundSurface = CombatPositionNavigation.HasYOffset(configuredYOffset) &&
+            attempts.ReplySeconds >= ChestSurfaceFallbackDelaySeconds &&
             MathF.Abs(target.Position.Y - (player.Y + configuredYOffset)) > ChestMaxServerVerticalGap;
         if (needsGroundSurface)
         {
-            if (_normalActivity.InCombat || CombatTargetingHelpers.PickNearestHostile(ChestSurfaceSafetyRadius, out _) != null)
+            bool safeToSurface = !_normalActivity.InCombat &&
+                CombatTargetingHelpers.PickNearestHostile(ChestSurfaceSafetyRadius, out _) == null;
+            if (!safeToSurface)
             {
                 ReleaseChestGroundHeight();
-                return WorkResult.Failed(FailureKind.InteractionUnconfirmed);
             }
-            if (_chestGroundHeight == null && !GroundPullHeight.Suspended && Service.LocalPlayer is { IsDead: false } lp)
+            else if (_chestGroundHeight == null && !GroundPullHeight.Suspended && Service.LocalPlayer is { IsDead: false } lp)
             {
                 try
                 {
@@ -135,19 +142,20 @@ internal sealed partial class FloorExplorationController
                 catch
                 {
                     ReleaseChestGroundHeight();
-                    return WorkResult.Failed(FailureKind.InteractionUnconfirmed);
                 }
             }
-            if (_chestGroundHeight != null)
+            else if (_chestGroundHeight != null)
             {
                 if (_chestGroundTargetId != target.GameObjectId || Environment.TickCount64 - _chestGroundStartedAt > 4000)
                 {
                     ReleaseChestGroundHeight();
-                    return WorkResult.Failed(FailureKind.InteractionUnconfirmed);
                 }
-                _chestGroundHeight.Renew();
-                if (!_chestGroundHeight.Observed && Environment.TickCount64 - _chestGroundStartedAt < 250)
-                    return WorkResult.Wait("chest-y-surface", 0f, true);
+                else
+                {
+                    _chestGroundHeight.Renew();
+                    if (!_chestGroundHeight.Observed && Environment.TickCount64 - _chestGroundStartedAt < 250)
+                        return WorkResult.Wait("chest-y-surface", 0f, true);
+                }
             }
         }
         else

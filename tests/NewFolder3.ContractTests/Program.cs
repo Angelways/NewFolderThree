@@ -1884,6 +1884,55 @@ internal static class Program
                preBossDecision.ActionId != MchActionIds.BarrelStabilizer &&
                preBossDecision.ActionId != MchActionIds.RookAutoturret,
             $"Pre-boss floor with passage open must hold long burst CDs (got {preBossDecision.ActionId}).");
+
+        // 11. Y-axis position offset active: disable player-originated Cone AoEs (Spread Shot/Scattergun, Auto Crossbow,
+        //     Bioblaster) even with 3+ engaged mobs & AlwaysAllow mode, falling back to single-target GCDs & Heat Blast,
+        //     while keeping target-centered Circle AoEs (Ricochet) allowed when safe.
+        SmartAoeEnemy[] offsetConeEnemies =
+        [
+            new(1, new Vector3(0, 0, 5), 0.5f, InCombat: true, IsPrimaryTarget: true),
+            new(2, new Vector3(1, 0, 5), 0.5f, InCombat: true, IsPrimaryTarget: false),
+            new(3, new Vector3(-1, 0, 5), 0.5f, InCombat: true, IsPrimaryTarget: false),
+        ];
+        var coneNoOffset = DeepDungeonSmartAoePolicy.Evaluate(
+            SmartAoeMode.AlwaysAllow, Vector3.Zero, new Vector3(0, 0, 5), 0.5f, 2.0f, offsetConeEnemies, yAxisOffsetActive: false);
+        Assert(coneNoOffset.ConeAllowed && coneNoOffset.EngagedInCone == 3,
+            "Without Y-axis offset, 3 engaged mobs in cone must allow cone AoEs.");
+
+        var coneWithOffset = DeepDungeonSmartAoePolicy.Evaluate(
+            SmartAoeMode.AlwaysAllow, Vector3.Zero, new Vector3(0, 0, 5), 0.5f, 2.0f, offsetConeEnemies, yAxisOffsetActive: true);
+        Assert(!coneWithOffset.ConeAllowed && coneWithOffset.CircleAllowed && coneWithOffset.EngagedInCone == 3,
+            "When Y-axis offset is active, ConeAllowed must be false while CircleAllowed remains true.");
+
+        var aoeFallbackFiller = DeepDungeonMachinistPolicy.Decide(BaseInput(coneWithOffset, level: 60, canWeave: false) with
+        {
+            Drill = Cooling(15f),
+            HotShotOrAirAnchor = Cooling(20f),
+            SpreadShotOrScattergun = Ready(),
+            Bioblaster = Ready(),
+        });
+        Assert(aoeFallbackFiller.ActionId == MchActionIds.SplitShot,
+            $"When Y-axis offset disables Cone AoEs, must cast SplitShot instead of SpreadShot/Bioblaster (got {aoeFallbackFiller.ActionId}).");
+
+        var aoeFallbackOverheat = DeepDungeonMachinistPolicy.Decide(BaseInput(coneWithOffset, level: 60, canWeave: false) with
+        {
+            IsOverheated = true,
+            OverheatRemaining = 6.0f,
+            AutoCrossbow = Ready(),
+            HeatBlastOrBlazingShot = Ready(),
+        });
+        Assert(aoeFallbackOverheat.ActionId == MchActionIds.HeatBlast,
+            $"When Y-axis offset disables Cone AoEs during Overheat, must cast HeatBlast instead of AutoCrossbow (got {aoeFallbackOverheat.ActionId}).");
+
+        var aoeAllowedOverheat = DeepDungeonMachinistPolicy.Decide(BaseInput(coneNoOffset, level: 60, canWeave: false) with
+        {
+            IsOverheated = true,
+            OverheatRemaining = 6.0f,
+            AutoCrossbow = Ready(),
+            HeatBlastOrBlazingShot = Ready(),
+        });
+        Assert(aoeAllowedOverheat.ActionId == MchActionIds.AutoCrossbow,
+            $"Without Y-axis offset and 3+ engaged in cone, Overheat should still cast AutoCrossbow (got {aoeAllowedOverheat.ActionId}).");
     }
 
     private static void TestAutoFoodPolicy()

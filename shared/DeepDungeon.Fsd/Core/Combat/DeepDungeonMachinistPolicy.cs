@@ -166,7 +166,8 @@ public static class DeepDungeonSmartAoePolicy
         float safetyBuffer,
         ReadOnlySpan<SmartAoeEnemy> enemies,
         uint dungeonId = 0,
-        int floor = 0)
+        int floor = 0,
+        bool yAxisOffsetActive = false)
     {
         SmartAoeMode effectiveMode = ResolveEffectiveMode(mode, dungeonId, floor);
         float buffer = float.IsFinite(safetyBuffer) ? Math.Clamp(safetyBuffer, 0.5f, 5.0f) : 2.0f;
@@ -271,12 +272,14 @@ public static class DeepDungeonSmartAoePolicy
                 EngagedInCone: engagedInCone);
         }
 
+        // Player-originated cone AoEs (Spread Shot / Scattergun, Auto Crossbow, Bioblaster) miss ground-level
+        // targets when Y-axis position offset (e.g., -7m / +11m) is active.
         if (effectiveMode == SmartAoeMode.AlwaysAllow)
         {
             return new SmartAoeEvaluation(
                 CircleAllowed: true,
                 LineAllowed: true,
-                ConeAllowed: true,
+                ConeAllowed: !yAxisOffsetActive,
                 UnengagedInCircle: unengagedInCircle,
                 UnengagedInLine: unengagedInLine,
                 UnengagedInCone: unengagedInCone,
@@ -286,7 +289,7 @@ public static class DeepDungeonSmartAoePolicy
         return new SmartAoeEvaluation(
             CircleAllowed: unengagedInCircle == 0,
             LineAllowed: unengagedInLine == 0,
-            ConeAllowed: unengagedInCone == 0,
+            ConeAllowed: !yAxisOffsetActive && unengagedInCone == 0,
             UnengagedInCircle: unengagedInCircle,
             UnengagedInLine: unengagedInLine,
             UnengagedInCone: unengagedInCone,

@@ -326,8 +326,9 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
         var dutyState = connected ? _application.CurrentDeepDungeonState : default;
         _yAxis.Update(dutyState);
         _autoFood.Update(connected, _application.IsRunActive, dutyState.IsInDuty || dutyState.IsInDeepDungeonTerritory);
+        bool yAxisOffsetActive = MathF.Abs(_yAxis.ActualYOffset) > 0.0001f && !GroundPullHeight.Suspended;
         _machinistRotation.Update(_application.IsRunActive, _application.CanRecoverCombat && !scathe,
-            _application.CanStartBossCombat, connected, dutyState);
+            _application.CanStartBossCombat, connected, dutyState, yAxisOffsetActive);
         _combatRecovery.Update(_application.IsRunActive, _application.CanRecoverCombat && !scathe,
             _application.CanStartBossCombat, connected, _application.CurrentDeepDungeonState);
         if (connected)

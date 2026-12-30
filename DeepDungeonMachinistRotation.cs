@@ -63,6 +63,7 @@ internal sealed unsafe class DeepDungeonMachinistRotation : IDisposable
     public long SmartAoeBlocks { get; private set; }
     public bool LastAbilitiesProhibited { get; private set; }
     public bool LastWeaponskillsProhibited { get; private set; }
+    public bool LastYAxisOffsetActive { get; private set; }
     public SmartAoeMode LastEffectiveAoeMode { get; private set; } = SmartAoeMode.AlwaysAllow;
     public SmartAoeEvaluation LastSmartAoe { get; private set; }
     public byte LastHeat { get; private set; }
@@ -107,7 +108,8 @@ internal sealed unsafe class DeepDungeonMachinistRotation : IDisposable
         bool canAttack,
         bool canBossAttack,
         bool connected,
-        in DeepDungeonStateSnapshot duty)
+        in DeepDungeonStateSnapshot duty,
+        bool yAxisOffsetActive = false)
     {
         IsActiveForMachinist = false;
         if (_disposed || !_configuration.BuiltInMachinistRotationEnabled)
@@ -295,7 +297,8 @@ internal sealed unsafe class DeepDungeonMachinistRotation : IDisposable
         SmartAoeMode effectiveAoeMode = DeepDungeonSmartAoePolicy.ResolveEffectiveMode(
             _configuration.MachinistSmartAoeMode, dungeonId, floor);
         LastEffectiveAoeMode = effectiveAoeMode;
-        SmartAoeEvaluation smartAoe = EvaluateSmartAoe(player, target, effectiveAoeMode);
+        LastYAxisOffsetActive = yAxisOffsetActive;
+        SmartAoeEvaluation smartAoe = EvaluateSmartAoe(player, target, effectiveAoeMode, yAxisOffsetActive);
         LastSmartAoe = smartAoe;
         if (!smartAoe.CircleAllowed && effectiveAoeMode == SmartAoeMode.SmartAlways)
             SmartAoeBlocks++;
@@ -445,7 +448,7 @@ internal sealed unsafe class DeepDungeonMachinistRotation : IDisposable
             : $"運行中 · {name}";
     }
 
-    private SmartAoeEvaluation EvaluateSmartAoe(IPlayerCharacter player, IBattleChara primaryTarget, SmartAoeMode effectiveMode)
+    private SmartAoeEvaluation EvaluateSmartAoe(IPlayerCharacter player, IBattleChara primaryTarget, SmartAoeMode effectiveMode, bool yAxisOffsetActive)
     {
         _enemyBuffer.Clear();
         ulong primaryId = primaryTarget.GameObjectId;
@@ -475,7 +478,8 @@ internal sealed unsafe class DeepDungeonMachinistRotation : IDisposable
             primaryTarget.Position,
             primaryTarget.HitboxRadius,
             _configuration.MachinistSmartAoeBuffer,
-            System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_enemyBuffer));
+            System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_enemyBuffer),
+            yAxisOffsetActive: yAxisOffsetActive);
     }
 
     private MachinistSkillState ProbeSkill(
