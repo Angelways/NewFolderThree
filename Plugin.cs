@@ -325,7 +325,8 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
         _potdActionBlocker.Update(_application.IsRunActive, connected, scathe, builtInMch);
         var dutyState = connected ? _application.CurrentDeepDungeonState : default;
         _yAxis.Update(dutyState);
-        _autoFood.Update(connected, _application.IsRunActive, dutyState.IsInDuty || dutyState.IsInDeepDungeonTerritory);
+        bool isBossFloor = dutyState.IsValid && dutyState.FloorKind == DeepDungeon.Fsd.Runtime.DeepDungeonFloorKind.Boss;
+        _autoFood.Update(connected, _application.IsRunActive, dutyState.IsInDuty || dutyState.IsInDeepDungeonTerritory, isBossFloor);
         bool yAxisOffsetActive = MathF.Abs(_yAxis.ActualYOffset) > 0.0001f && !GroundPullHeight.Suspended;
         _machinistRotation.Update(_application.IsRunActive, _application.CanRecoverCombat && !scathe,
             _application.CanStartBossCombat, connected, dutyState, yAxisOffsetActive);

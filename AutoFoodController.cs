@@ -57,7 +57,7 @@ internal sealed unsafe class AutoFoodController : IDisposable
         _log = log ?? throw new ArgumentNullException(nameof(log));
     }
 
-    public void Update(bool connected, bool fsdActive, bool inDeepDungeon)
+    public void Update(bool connected, bool fsdActive, bool inDeepDungeon, bool isBossFloor = false)
     {
         if (_disposed)
             return;
@@ -137,7 +137,7 @@ internal sealed unsafe class AutoFoodController : IDisposable
             return;
         }
 
-        if (!AutoFoodPolicy.NeedsRefresh(hasWellFed, wellFedRemaining))
+        if (!AutoFoodPolicy.NeedsRefresh(hasWellFed, wellFedRemaining, isBossFloor))
         {
             Status = $"進食中（剩餘 {FormatDuration(wellFedRemaining)}）";
             return;
@@ -172,7 +172,8 @@ internal sealed unsafe class AutoFoodController : IDisposable
                 hasWellFed: hasWellFed,
                 wellFedRemainingSeconds: wellFedRemaining,
                 nowTickMs: now,
-                lastAttemptTickMs: _lastAttemptTick))
+                lastAttemptTickMs: _lastAttemptTick,
+                isBossFloor: isBossFloor))
         {
             Status = itemsProhibited ? "禁止使用道具中"
                 : inCombat ? "待脫戰後自動補食物"

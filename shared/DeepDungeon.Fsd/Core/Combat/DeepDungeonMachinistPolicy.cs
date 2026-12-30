@@ -365,7 +365,8 @@ public readonly record struct MachinistRotationInput(
     MachinistSkillState HeadGraze,
     MachinistSkillState SecondWind,
     MachinistSkillState Tactician,
-    MachinistSkillState Dismantle);
+    MachinistSkillState Dismantle,
+    bool CanEmergencyOgcd = false);
 
 public readonly record struct MachinistRotationDecision(
     uint ActionId,
@@ -380,6 +381,8 @@ public static class DeepDungeonMachinistPolicy
 {
     public const float GcdQueueWindowSeconds = 0.45f;
     public const float OgcdWeaveMinGcdRemaining = 0.62f;
+    public const float FastOgcdWeaveMinGcdRemaining = 0.48f;
+    public const float EmergencyHealHpRatio = 0.40f;
 
     public static MachinistRotationDecision Decide(in MachinistRotationInput s)
     {
@@ -392,6 +395,17 @@ public static class DeepDungeonMachinistPolicy
 
         float gcdTotal = s.GcdTotal > 0.5f ? s.GcdTotal : 2.5f;
         uint nextStrongGcd = SelectNextStrongGcd(s, gcdTotal);
+
+        // 0. Emergency oGCDs (interrupt lethal cast / emergency Second Wind <= 40% HP):
+        //    bypass normal GCD weave gate so we never miss a fatal interrupt or die waiting for the next GCD.
+        if (s.InCombat && !s.AbilitiesProhibited && (s.CanWeaveOgcd || s.CanEmergencyOgcd))
+        {
+            if (s.TargetCastInterruptible && s.HeadGraze.ReadyForUse)
+                return new(MchActionIds.HeadGraze, true, false, "打斷目標讀條");
+            float hpRatio = s.PlayerMaxHp > 0 ? (float)s.PlayerCurrentHp / s.PlayerMaxHp : 1f;
+            if (hpRatio <= EmergencyHealHpRatio && s.SecondWind.ReadyForUse)
+                return new(MchActionIds.SecondWind, true, true, "危急內丹自療");
+        }
 
         // 1. oGCD Weave Window (only in combat, never when Ability Prohibition is active!)
         if (s.InCombat && !s.AbilitiesProhibited && s.CanWeaveOgcd)
@@ -486,9 +500,10 @@ public static class DeepDungeonMachinistPolicy
         }
 
         // 6. Hypercharge (enter Overheat when tools won't drift, or immediately during Wildfire / near Heat cap)
+        byte preBossHeatCap = s.PassageOpen ? (byte)95 : (byte)90;
         if (!s.IsOverheated && !s.RecentlyUsedHypercharge && s.Hypercharge.ReadyForUse &&
             (s.Heat >= 50 || s.HyperchargedRemaining > 0f) && targetHealthyForHypercharge &&
-            (!saveBurstForBoss || s.Heat >= 90 || s.HyperchargedRemaining > 0f))
+            (!saveBurstForBoss || s.Heat >= preBossHeatCap || s.HyperchargedRemaining > 0f))
         {
             bool wildfireActiveNow = s.HasWildfireActive || s.RecentlyUsedWildfire;
             bool shouldHoldForWildfire = !saveBurstForBoss && s.Wildfire.Unlocked &&

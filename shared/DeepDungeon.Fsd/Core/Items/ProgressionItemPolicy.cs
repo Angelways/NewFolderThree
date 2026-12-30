@@ -16,6 +16,8 @@ public readonly record struct ProgressionItemSnapshot(
     public byte Demiclone { get; init; }
     public OrthosPullPolicy OrthosPull { get; init; }
     public bool ProtectionRequested { get; init; }
+    public bool AllowFinalSteel { get; init; }
+    public bool ReserveFinalBossSteel { get; init; }
 }
 
 public readonly record struct ProgressionItemDecision(ProgressionItem Item, string Reason);
@@ -121,10 +123,16 @@ public static class ProgressionItemPolicy
             return new(ProgressionItem.Flight, s.Stage == ProgressionItemStage.Final
                 ? "reduce-next-final-set-floor" : "reduce-next-floor-keep-two");
 
-        if (s.Stage != ProgressionItemStage.Earlier && !(s.PassageOpen && s.NextFloorIsResult))
+        if (s.Stage != ProgressionItemStage.Earlier && !(s.PassageOpen && !s.NextFloorIsMob))
         {
-            if (s.Strength is { Available: true, Active: false })
+            // Reserve 1 Strength on Penultimate mob floors (e.g. F181-189 / F81-89) for the upcoming Boss floor (F190 / F90).
+            bool allowStrength = s.Stage == ProgressionItemStage.Final || s.Strength.Count > 1;
+            if (allowStrength && s.Strength is { Available: true, Active: false })
                 return new(ProgressionItem.Strength, "endgame-strength-missing");
+            if (s.AllowFinalSteel && s.Stage == ProgressionItemStage.Final &&
+                s.Steel is { Available: true, Active: false } &&
+                (!s.ReserveFinalBossSteel || s.Steel.Count >= 2))
+                return new(ProgressionItem.Steel, "endgame-steel-missing");
             if (s.Haste is { Available: true, Active: false })
                 return new(ProgressionItem.Haste, "endgame-haste-missing");
         }

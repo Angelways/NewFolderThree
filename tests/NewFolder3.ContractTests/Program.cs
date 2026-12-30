@@ -871,7 +871,7 @@ internal static class Program
     {
         for (int floor = 1; floor <= PotdMovementSpeedPolicy.PalaceOfTheDeadMaximumFloor; floor++)
         {
-            bool expected = floor % 10 != 0;
+            bool expected = floor % 10 != 0 || floor == PotdMovementSpeedPolicy.PalaceOfTheDeadMaximumFloor;
             Assert(PotdMovementSpeedPolicy.IsEligibleFloor(
                     PotdMovementSpeedPolicy.PalaceOfTheDeadDungeonId, floor) == expected,
                 $"Unexpected PotD speed eligibility for floor {floor}.");
@@ -921,6 +921,7 @@ internal static class Program
                PotdMovementSpeedPolicy.EstimateNavigationSpeed(4, 99, 9f, 6f, 0.5f, true) == 9f,
             "An effective native target speed must reach navigation without applying the multiplier twice.");
         Assert(PotdMovementSpeedPolicy.EstimateNavigationSpeed(1, 11, 0f, 6f, 0.5f, true) == 9f &&
+               PotdMovementSpeedPolicy.EstimateNavigationSpeed(1, 200, 0f, 6f, 0.5f, true) == 9f &&
                PotdMovementSpeedPolicy.EstimateNavigationSpeed(2, 91, 0f, 0f, 0.5f, true) == 9f &&
                PotdMovementSpeedPolicy.EstimateNavigationSpeed(3, 99, 0f, 6f, 0.5f, true) == 9f &&
                PotdMovementSpeedPolicy.EstimateNavigationSpeed(3, 10, 0f, 6f, 0.5f, true) == 9f &&
@@ -1933,6 +1934,70 @@ internal static class Program
         });
         Assert(aoeAllowedOverheat.ActionId == MchActionIds.AutoCrossbow,
             $"Without Y-axis offset and 3+ engaged in cone, Overheat should still cast AutoCrossbow (got {aoeAllowedOverheat.ActionId}).");
+
+        // 12. Emergency interrupt (Head Graze) and emergency heal (Second Wind <= 40% HP) bypass normal oGCD weave gate
+        var emergencyInterrupt = DeepDungeonMachinistPolicy.Decide(BaseInput(isolated, canWeave: false, canGcd: false) with
+        {
+            CanEmergencyOgcd = true,
+            TargetCastInterruptible = true,
+            HeadGraze = Ready(),
+        });
+        Assert(emergencyInterrupt.ActionId == MchActionIds.HeadGraze,
+            $"Emergency interrupt must fire Head Graze even outside normal oGCD weave window (got {emergencyInterrupt.ActionId}).");
+
+        var emergencyHeal = DeepDungeonMachinistPolicy.Decide(BaseInput(isolated, canWeave: false, canGcd: false) with
+        {
+            CanEmergencyOgcd = true,
+            PlayerCurrentHp = 3500,
+            PlayerMaxHp = 10000,
+            SecondWind = Ready(),
+        });
+        Assert(emergencyHeal.ActionId == MchActionIds.SecondWind,
+            $"Emergency heal at <= 40% HP must fire Second Wind even outside normal oGCD weave window (got {emergencyHeal.ActionId}).");
+
+        // 13. Pre-boss floor with passage open holds Hypercharge until Heat >= 95
+        var preBossHoldHeat = DeepDungeonMachinistPolicy.Decide(ddMobInput with
+        {
+            IsPreBossFloor = true,
+            PassageOpen = true,
+            Heat = 90,
+            Wildfire = Cooling(60f),
+            Reassemble = Cooling(30f),
+            QueenOrRook = Cooling(10f),
+        });
+        Assert(preBossHoldHeat.ActionId != MchActionIds.Hypercharge,
+            $"Pre-boss floor with passage open must hold Hypercharge at 90 Heat (got {preBossHoldHeat.ActionId}).");
+
+        // 14. Progression item endgame pomander reserve & final-set Steel utilization
+        var penultLastStrength = new ProgressionItemSnapshot
+        {
+            Stage = ProgressionItemStage.Penultimate,
+            RemainingMobFloors = 4,
+            NextFloorIsMob = true,
+            Strength = new(1, true, false),
+        };
+        Assert(ProgressionItemPolicy.Decide(penultLastStrength).Item == ProgressionItem.None,
+            "Penultimate stage (F181-189 / F81-89) must reserve the last Strength pomander for the upcoming Boss floor.");
+        Assert(ProgressionItemPolicy.Decide(penultLastStrength with { Strength = new(2, true, false) }).Item == ProgressionItem.Strength,
+            "Penultimate stage with 2+ Strength may spend surplus Strength on mob floors.");
+        Assert(ProgressionItemPolicy.Decide(penultLastStrength with { Strength = new(2, true, false), PassageOpen = true, NextFloorIsMob = false }).Item == ProgressionItem.None,
+            "Must not pop Strength after passage opens right before a Boss floor.");
+
+        var potdFinalSteel = new ProgressionItemSnapshot
+        {
+            Stage = ProgressionItemStage.Final,
+            RemainingMobFloors = 5,
+            NextFloorIsMob = true,
+            Steel = new(1, true, false),
+            AllowFinalSteel = true,
+            ReserveFinalBossSteel = false,
+        };
+        Assert(ProgressionItemPolicy.Decide(potdFinalSteel).Item == ProgressionItem.Steel,
+            "PoTD Final stage (F191-199, no F200 boss) must use available Steel when missing.");
+        Assert(ProgressionItemPolicy.Decide(potdFinalSteel with { ReserveFinalBossSteel = true }).Item == ProgressionItem.None,
+            "Non-PoTD Final stage with a final boss must reserve the last Steel pomander.");
+        Assert(ProgressionItemPolicy.Decide(potdFinalSteel with { ReserveFinalBossSteel = true, Steel = new(2, true, false) }).Item == ProgressionItem.Steel,
+            "Non-PoTD Final stage with 2+ Steel may spend surplus Steel.");
     }
 
     private static void TestAutoFoodPolicy()
@@ -1970,14 +2035,28 @@ internal static class Program
             nowTickMs: 10_000, lastAttemptTickMs: 0),
             "Should refresh food when remaining duration is under 5 minutes.");
 
-        // 301s remaining (>= 5 min) -> must NOT eat
+        // 301s remaining (>= 5 min) -> must NOT eat on normal floor, MUST eat on Boss floor (< 10 min)!
         Assert(!AutoFoodPolicy.ShouldAttemptEat(
             enabled: true, selectedItemId: 44178, availableCount: 10,
             isPvP: false, isDead: false, isTransitioning: false, isBusyOrOccupied: false,
             inCombat: false, isCasting: false, actionsBlocked: false, itemsProhibited: false,
             playerIncapacitated: false, hasWellFed: true, wellFedRemainingSeconds: 301f,
             nowTickMs: 10_000, lastAttemptTickMs: 0),
-            "Must not eat food when >= 5 minutes remain.");
+            "Must not eat food when >= 5 minutes remain on normal floor.");
+        Assert(AutoFoodPolicy.ShouldAttemptEat(
+            enabled: true, selectedItemId: 44178, availableCount: 10,
+            isPvP: false, isDead: false, isTransitioning: false, isBusyOrOccupied: false,
+            inCombat: false, isCasting: false, actionsBlocked: false, itemsProhibited: false,
+            playerIncapacitated: false, hasWellFed: true, wellFedRemainingSeconds: 420f,
+            nowTickMs: 10_000, lastAttemptTickMs: 0, isBossFloor: true),
+            "Must refresh food when < 10 minutes remain out of combat on a Boss floor.");
+        Assert(!AutoFoodPolicy.ShouldAttemptEat(
+            enabled: true, selectedItemId: 44178, availableCount: 10,
+            isPvP: false, isDead: false, isTransitioning: false, isBusyOrOccupied: false,
+            inCombat: false, isCasting: false, actionsBlocked: false, itemsProhibited: false,
+            playerIncapacitated: false, hasWellFed: true, wellFedRemainingSeconds: 601f,
+            nowTickMs: 10_000, lastAttemptTickMs: 0, isBossFloor: true),
+            "Must not refresh food when >= 10 minutes remain on a Boss floor.");
 
         // In combat / Items Prohibited (1094) / retry cooldown / 0 stock -> must NOT eat
         Assert(!AutoFoodPolicy.ShouldAttemptEat(

@@ -114,6 +114,7 @@ internal sealed partial class FloorExplorationController
                 clearStone = poisonfruit > 0 ? (byte)1 : mazeroot > 0 ? (byte)2 : (byte)0;
         }
 
+        bool allowFinalSteel = DungeonId != 3 && stage == ProgressionItemStage.Final;
         var snapshot = new ProgressionItemSnapshot(stage, pressure, remainingMobFloors, passageOpen,
             UsedCurrentFloorProgressionItem(), next == DeepDungeonFloorKind.Mob, next == DeepDungeonFloorKind.Result,
             new(clearStock, clearStone != 0),
@@ -127,12 +128,18 @@ internal sealed partial class FloorExplorationController
             DungeonId == 4 ? ReadProgressionStock(dd, FloorInitPlanner.HastePomanderSlotIndex,
                 HasLocalPlayerStatus(PtHasteStatusId) || _pomanderManager.IsActive(FloorInitPlanner.HastePomanderSlotIndex)) : default,
             lateOrthos ? ReadProgressionStock(dd, ProgressionItemPolicy.StormsSlot) : default,
-            lateOrthos ? ReadProgressionStock(dd, FloorInitPlanner.SteelPomanderSlotIndex,
-                _steelSeconds >= OrthosPullPolicy.MinimumSteelSeconds) : default,
+            lateOrthos
+                ? ReadProgressionStock(dd, FloorInitPlanner.SteelPomanderSlotIndex,
+                    _steelSeconds >= OrthosPullPolicy.MinimumSteelSeconds)
+                : allowFinalSteel
+                    ? ReadProgressionStock(dd, FloorInitPlanner.SteelPomanderSlotIndex, HasLocalPlayerStatus(SteelStatusId))
+                    : default,
             dd->DeepDungeonBanId == ProgressionItemPolicy.NoNaturalRecoveryBanId)
         {
             OrthosPull = pull,
-            ProtectionRequested = protectionRequested
+            ProtectionRequested = protectionRequested,
+            AllowFinalSteel = allowFinalSteel,
+            ReserveFinalBossSteel = DungeonId != 1
         };
         if (DungeonId == 3 && (protectionRequested || !passageOpen &&
             _ctx.Knowledge.Floor?.WasPomanderUseConfirmed(ProgressionItemPolicy.StormsSlot) != true))

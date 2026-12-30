@@ -282,10 +282,18 @@ internal sealed unsafe class DeepDungeonMachinistRotation : IDisposable
             ? Math.Max(0f, gcdDetail->Total - gcdDetail->Elapsed)
             : 0f;
 
+        float minWeaveGcd = (isOverheated || isDeepDungeonHaste)
+            ? DeepDungeonMachinistPolicy.FastOgcdWeaveMinGcdRemaining
+            : DeepDungeonMachinistPolicy.OgcdWeaveMinGcdRemaining;
         bool canUseGcd = !actionQueued && gcdRemaining <= DeepDungeonMachinistPolicy.GcdQueueWindowSeconds && animLock <= 0.15f;
-        bool canWeaveOgcd = !actionQueued && animLock <= 0f && gcdRemaining >= DeepDungeonMachinistPolicy.OgcdWeaveMinGcdRemaining;
+        bool canWeaveOgcd = !actionQueued && animLock <= 0.05f && gcdRemaining >= minWeaveGcd;
+        bool targetInterruptible = target.IsCasting && target.IsCastInterruptible;
+        bool emergencyHealNeeded = player.MaxHp > 0 &&
+            (float)player.CurrentHp / player.MaxHp <= DeepDungeonMachinistPolicy.EmergencyHealHpRatio;
+        bool canEmergencyOgcd = !actionQueued && animLock <= 0.05f && inCombat && !abilitiesProhibited &&
+            (targetInterruptible || emergencyHealNeeded);
 
-        if (!canUseGcd && !canWeaveOgcd)
+        if (!canUseGcd && !canWeaveOgcd && !canEmergencyOgcd)
         {
             Status = abilitiesProhibited ? "能力封印（等待戰技CD）" : "等待技能窗口";
             return;
@@ -328,7 +336,6 @@ internal sealed unsafe class DeepDungeonMachinistRotation : IDisposable
             var dd = efw != null ? efw->GetInstanceContentDeepDungeon() : null;
             passageOpen = dd != null && dd->PassageProgress >= 11;
         }
-        bool targetInterruptible = target.IsCasting && target.IsCastInterruptible;
 
         var input = new MachinistRotationInput(
             PlayerLevel: level,
@@ -390,7 +397,8 @@ internal sealed unsafe class DeepDungeonMachinistRotation : IDisposable
             HeadGraze: abilitiesProhibited ? default : ProbeSkill(manager, level, MchActionIds.HeadGraze, nativePlayer, nativeTarget, targetId, isOgcd: true, targetsSelf: false, gcdRemaining),
             SecondWind: abilitiesProhibited ? default : ProbeSkill(manager, level, MchActionIds.SecondWind, nativePlayer, nativeTarget, playerId, isOgcd: true, targetsSelf: true, gcdRemaining),
             Tactician: abilitiesProhibited ? default : ProbeSkill(manager, level, MchActionIds.Tactician, nativePlayer, nativeTarget, playerId, isOgcd: true, targetsSelf: true, gcdRemaining),
-            Dismantle: abilitiesProhibited ? default : ProbeSkill(manager, level, MchActionIds.Dismantle, nativePlayer, nativeTarget, targetId, isOgcd: true, targetsSelf: false, gcdRemaining));
+            Dismantle: abilitiesProhibited ? default : ProbeSkill(manager, level, MchActionIds.Dismantle, nativePlayer, nativeTarget, targetId, isOgcd: true, targetsSelf: false, gcdRemaining),
+            CanEmergencyOgcd: canEmergencyOgcd);
 
         if (abilitiesProhibited && inCombat && canWeaveOgcd)
             AbilityBanSkips++;
