@@ -9,7 +9,7 @@ namespace DeepDungeon.Fsd.Dalamud.Runtime.Entry
 {
 	internal static class NpcInteractionGuard
 	{
-		public static readonly NavigationRange InteractionRange = new(5.5f, NavigationDistanceMetric.Spatial);
+		public static readonly NavigationRange InteractionRange = new(4.0f, NavigationDistanceMetric.Spatial);
         public static float MaxInteractDistance => InteractionRange.Radius;
 		private const long FacingRetryResetMs = 3_000;
 		private static ulong _facingTargetObjectId;

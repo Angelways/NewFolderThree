@@ -64,9 +64,15 @@ internal sealed unsafe class PotdMachinistActionBlocker : IDisposable
     private long _reserveUntil;
     public bool CanReserveSpells => _use != null && _useLocation != null && !_disposed;
 
-    public void Update(bool runActive, bool connected, bool scathe)
+    public void Update(bool runActive, bool connected, bool scathe, bool builtInMachinistActive = false)
     {
         Interlocked.Exchange(ref _reserveUntil, scathe && runActive && connected ? Environment.TickCount64 + 250 : 0);
+        if (builtInMachinistActive)
+        {
+            _useNativeBlock = false;
+            ReadFloor();
+            return;
+        }
         bool useRsr = _commands.Commands.ContainsKey("/rsr");
         _useNativeBlock = !useRsr;
         ReadFloor();

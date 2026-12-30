@@ -27,6 +27,8 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
     private readonly DeepDungeonSpeedController _potdSpeed;
     private readonly DeepDungeonMovementController _movement;
     private readonly PotdMachinistActionBlocker _potdActionBlocker;
+    private readonly DeepDungeonMachinistRotation _machinistRotation;
+    private readonly AutoFoodController _autoFood;
     private readonly CombatRecovery _combatRecovery;
     private readonly ReconnectController _reconnect;
     private readonly FsdWindow _window;
@@ -48,7 +50,8 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
         IGameInteropProvider interop,
         IPlayerState playerState,
         IGameGui gameGui,
-        IDataManager gameData)
+        IDataManager gameData,
+        IJobGauges jobGauges)
     {
         _pluginInterface = pluginInterface ?? throw new ArgumentNullException(nameof(pluginInterface));
         _commandManager = commandManager ?? throw new ArgumentNullException(nameof(commandManager));
@@ -62,6 +65,8 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
         DeepDungeonSpeedController? potdSpeed = null;
         DeepDungeonMovementController? movement = null;
         PotdMachinistActionBlocker? potdActionBlocker = null;
+        DeepDungeonMachinistRotation? machinistRotation = null;
+        AutoFoodController? autoFood = null;
         CombatRecovery? combatRecovery = null;
         ReconnectController? reconnect = null;
         var omenInitialized = false;
@@ -210,10 +215,16 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
 
             combatRecovery = new CombatRecovery(clientState, conditions, objectTable, targets, gameData, interop);
             _combatRecovery = combatRecovery;
+            machinistRotation = new DeepDungeonMachinistRotation(
+                configuration, clientState, conditions, objectTable, targets, jobGauges, gameData, commandManager, pluginLog);
+            _machinistRotation = machinistRotation;
+            autoFood = new AutoFoodController(
+                configuration, clientState, conditions, objectTable, gameData, pluginLog);
+            _autoFood = autoFood;
             reconnect = new ReconnectController(_application, clientState, playerState, objectTable,
                 conditions, gameGui, gameData, pluginLog);
             _reconnect = reconnect;
-            _window = new FsdWindow(_application, _yAxis, _combatRecovery, _reconnect,
+            _window = new FsdWindow(_application, _yAxis, _combatRecovery, _machinistRotation, _autoFood, _reconnect,
                 configuration, _potdSpeed, _movement);
             _windows.AddWindow(_window);
 
@@ -242,6 +253,8 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
             RollBack(() => { if (commandRegistered) _commandManager.RemoveHandler(ProductIdentity.Command); }, rollbackErrors);
             RollBack(_windows.RemoveAllWindows, rollbackErrors);
             RollBack(() => reconnect?.Dispose(), rollbackErrors);
+            RollBack(() => autoFood?.Dispose(), rollbackErrors);
+            RollBack(() => machinistRotation?.Dispose(), rollbackErrors);
             RollBack(() => combatRecovery?.Dispose(), rollbackErrors);
             RollBack(() => application?.Dispose(), rollbackErrors);
             RollBack(() => potdActionBlocker?.Dispose(), rollbackErrors);
@@ -308,8 +321,13 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
             _application.Update(framework);
         _movement.Update(connected ? _application.CurrentDeepDungeonState : default);
         bool scathe = _application.UpdateRetreatScathe(connected && _potdActionBlocker.CanReserveSpells);
-        _potdActionBlocker.Update(_application.IsRunActive, connected, scathe);
-        _yAxis.Update(connected ? _application.CurrentDeepDungeonState : default);
+        bool builtInMch = _machinistRotation.ShouldSuppressExternalRsr(_application.IsRunActive, connected);
+        _potdActionBlocker.Update(_application.IsRunActive, connected, scathe, builtInMch);
+        var dutyState = connected ? _application.CurrentDeepDungeonState : default;
+        _yAxis.Update(dutyState);
+        _autoFood.Update(connected, _application.IsRunActive, dutyState.IsInDuty || dutyState.IsInDeepDungeonTerritory);
+        _machinistRotation.Update(_application.IsRunActive, _application.CanRecoverCombat && !scathe,
+            _application.CanStartBossCombat, connected, dutyState);
         _combatRecovery.Update(_application.IsRunActive, _application.CanRecoverCombat && !scathe,
             _application.CanStartBossCombat, connected, _application.CurrentDeepDungeonState);
         if (connected)
@@ -352,6 +370,8 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
         _commandManager.RemoveHandler(ProductIdentity.Command);
         _windows.RemoveAllWindows();
         _reconnect.Dispose();
+        _autoFood.Dispose();
+        _machinistRotation.Dispose();
         _combatRecovery.Dispose();
         _potdActionBlocker.Dispose();
         try { _application.Dispose(); }

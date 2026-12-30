@@ -293,7 +293,9 @@ namespace DeepDungeon.Fsd.Dalamud
             _ddHost?.FsdActive == true &&
             _currentDeepDungeonState is { IsValid: true, IsInDuty: true, IsTransitioning: false } &&
             _ddHost.Context is { EntryReadyForDuty: true, StatusIsError: false };
-        internal bool CanStartBossCombat => CanRecoverCombat && _ddHost?.Context is
+        internal bool CanStartBossCombat => CanRecoverCombat &&
+            (_ddHost?.FloorController.AllowsBossCombatAssist ?? true) &&
+            _ddHost?.Context is
             { DutyCompletionObserved: false, DutyFailureObserved: false, AttemptAborted: false, TerminalReviewRequested: false };
 
         internal void SuspendForReconnect()

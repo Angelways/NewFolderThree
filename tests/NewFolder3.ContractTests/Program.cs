@@ -57,6 +57,8 @@ internal static class Program
         passed += Run("detailed-map-sync-policy", TestDetailedMapSyncPolicy);
         passed += Run("duty-terrain-large-aoe-dodge", TestDutyTerrainLargeAoeDodge);
         passed += Run("evidence-instance-context-projection", TestEvidenceInstanceContextProjection);
+        passed += Run("deep-dungeon-machinist-smart-aoe-and-rotation", TestDeepDungeonMachinistRotation);
+        passed += Run("auto-food-threshold-and-gates", TestAutoFoodPolicy);
         Console.WriteLine($"NewFolderThree contract tests: {passed} passed");
         return 0;
     }
@@ -1605,6 +1607,353 @@ internal static class Program
         var reparsed = DetailedMapEvidenceContract.Parse(wire);
         Assert(reparsed.Floors.Length == 1 && reparsed.Floors[0].Terminal.Reason == projected.Terminal.Reason,
             "Strict canonical wire round-trip must succeed cleanly.");
+    }
+
+    private static void TestDeepDungeonMachinistRotation()
+    {
+        static MachinistSkillState Ready(float charges = 1f, float maxCharges = 1f) =>
+            new(Unlocked: true, ReadyForUse: true, CooldownRemaining: 0f, CooldownToFull: 0f, Charges: charges, MaxCharges: maxCharges);
+        static MachinistSkillState Cooling(float cd, float maxCharges = 1f) =>
+            new(Unlocked: true, ReadyForUse: false, CooldownRemaining: cd, CooldownToFull: cd, Charges: 0f, MaxCharges: maxCharges);
+
+        static MachinistRotationInput BaseInput(
+            SmartAoeEvaluation smartAoe,
+            byte level = 60,
+            bool abilitiesProhibited = false,
+            bool weaponskillsProhibited = false,
+            bool isBoss = true,
+            bool canWeave = true,
+            bool canGcd = true) => new(
+                PlayerLevel: level,
+                InCombat: true,
+                IsBossTarget: isBoss,
+                IsPreBossFloor: false,
+                PassageOpen: false,
+                IsDeepDungeonHaste: false,
+                PlayerCurrentHp: 10000,
+                PlayerMaxHp: 10000,
+                TargetCurrentHp: 50000,
+                TargetMaxHp: 50000,
+                TargetCastInterruptible: false,
+                TargetHasDismantle: false,
+                PlayerHasRangedMitigation: false,
+                AbilitiesProhibited: abilitiesProhibited,
+                WeaponskillsProhibited: weaponskillsProhibited,
+                PlayerIncapacitated: false,
+                TargetInvulnerable: false,
+                ActionsBlocked: false,
+                CanWeaveOgcd: canWeave,
+                CanUseGcd: canGcd,
+                GcdRemaining: canWeave ? 1.5f : 0.1f,
+                GcdTotal: 2.5f,
+                ComboAction: 0,
+                ComboRemaining: 0f,
+                Heat: 50,
+                Battery: 50,
+                IsOverheated: false,
+                OverheatRemaining: 0f,
+                IsRobotActive: false,
+                HasReassembled: false,
+                HyperchargedRemaining: 0f,
+                ExcavatorReadyRemaining: 0f,
+                FullMetalMachinistRemaining: 0f,
+                HasWildfireActive: false,
+                RecentlyUsedHypercharge: false,
+                RecentlyUsedReassemble: false,
+                RecentlyUsedWildfire: false,
+                RecentlyUsedBioblaster: false,
+                RecentlyUsedMitigation: false,
+                SmartAoe: smartAoe,
+                HotShotOrAirAnchor: Cooling(20f),
+                Drill: Cooling(15f),
+                Bioblaster: default,
+                ChainSaw: default,
+                Excavator: default,
+                FullMetalField: default,
+                SpreadShotOrScattergun: Ready(),
+                HeatBlastOrBlazingShot: Ready(),
+                AutoCrossbow: Ready(),
+                Reassemble: Ready(),
+                GaussOrDoubleCheck: Ready(1.2f, 2f),
+                RicochetOrCheckmate: Ready(1.8f, 2f),
+                Hypercharge: Ready(),
+                Wildfire: Ready(),
+                QueenOrRook: Ready(),
+                BarrelStabilizer: default,
+                HeadGraze: Ready(),
+                SecondWind: Ready(),
+                Tactician: Ready(),
+                Dismantle: default);
+
+        // 1. Smart AoE geometry: isolated target allows Circle, Line, Cone.
+        var playerPos = new Vector3(0f, 0f, 0f);
+        var targetPos = new Vector3(0f, 0f, 10f);
+        var isolated = DeepDungeonSmartAoePolicy.Evaluate(
+            SmartAoeMode.SmartAlways, playerPos, targetPos, 0.5f, 2.0f,
+            [new SmartAoeEnemy(1, targetPos, 0.5f, true, true)]);
+        Assert(isolated.CircleAllowed && isolated.LineAllowed && isolated.ConeAllowed && isolated.EngagedInCone == 1,
+            "Isolated target must allow Circle, Line, and Cone AoE.");
+
+        // 1b. Restricted-floor gating: SmartOnRestrictedFloors allows free AoE on safe/boss floors and activates Smart AoE on PoTD 141-199 & HoH 91-99.
+        Assert(DeepDungeonSmartAoePolicy.ResolveEffectiveMode(SmartAoeMode.SmartOnRestrictedFloors, 1, 50) == SmartAoeMode.AlwaysAllow,
+            "PoTD F50 must use free AoE under SmartOnRestrictedFloors.");
+        Assert(DeepDungeonSmartAoePolicy.ResolveEffectiveMode(SmartAoeMode.SmartOnRestrictedFloors, 1, 140) == SmartAoeMode.AlwaysAllow,
+            "PoTD F140 boss floor must use free AoE under SmartOnRestrictedFloors.");
+        Assert(DeepDungeonSmartAoePolicy.ResolveEffectiveMode(SmartAoeMode.SmartOnRestrictedFloors, 1, 141) == SmartAoeMode.SmartAlways,
+            "PoTD F141 must enable Smart AoE under SmartOnRestrictedFloors.");
+        Assert(DeepDungeonSmartAoePolicy.ResolveEffectiveMode(SmartAoeMode.SmartOnRestrictedFloors, 1, 150) == SmartAoeMode.AlwaysAllow,
+            "PoTD F150 boss floor must use free AoE under SmartOnRestrictedFloors.");
+        Assert(DeepDungeonSmartAoePolicy.ResolveEffectiveMode(SmartAoeMode.SmartOnRestrictedFloors, 2, 90) == SmartAoeMode.AlwaysAllow,
+            "HoH F90 must use free AoE under SmartOnRestrictedFloors.");
+        Assert(DeepDungeonSmartAoePolicy.ResolveEffectiveMode(SmartAoeMode.SmartOnRestrictedFloors, 2, 91) == SmartAoeMode.SmartAlways,
+            "HoH F91 must enable Smart AoE under SmartOnRestrictedFloors.");
+
+        // 2. Unengaged mob 6.0m from target (inside 5m + 0.5 hitbox + 2.0 buffer = 7.5m) blocks Circle AoE.
+        var nearCircle = DeepDungeonSmartAoePolicy.Evaluate(
+            SmartAoeMode.SmartAlways, playerPos, targetPos, 0.5f, 2.0f,
+            [
+                new SmartAoeEnemy(1, targetPos, 0.5f, true, true),
+                new SmartAoeEnemy(2, new Vector3(6.0f, 0f, 10f), 0.5f, false, false),
+            ]);
+        Assert(!nearCircle.CircleAllowed && nearCircle.UnengagedInCircle == 1 && nearCircle.LineAllowed,
+            "Unengaged mob near target must block Circle AoE while keeping Line AoE clear.");
+        var nearCircleOnLowFloor = DeepDungeonSmartAoePolicy.Evaluate(
+            SmartAoeMode.SmartOnRestrictedFloors, playerPos, targetPos, 0.5f, 2.0f,
+            [
+                new SmartAoeEnemy(1, targetPos, 0.5f, true, true),
+                new SmartAoeEnemy(2, new Vector3(6.0f, 0f, 10f), 0.5f, false, false),
+            ],
+            dungeonId: 1, floor: 50);
+        Assert(nearCircleOnLowFloor.CircleAllowed && nearCircleOnLowFloor.LineAllowed,
+            "SmartOnRestrictedFloors must allow Circle/Line AoE freely on non-restricted PoTD F50.");
+        var nearCircleOnHighFloor = DeepDungeonSmartAoePolicy.Evaluate(
+            SmartAoeMode.SmartOnRestrictedFloors, playerPos, targetPos, 0.5f, 2.0f,
+            [
+                new SmartAoeEnemy(1, targetPos, 0.5f, true, true),
+                new SmartAoeEnemy(2, new Vector3(6.0f, 0f, 10f), 0.5f, false, false),
+            ],
+            dungeonId: 1, floor: 141);
+        Assert(!nearCircleOnHighFloor.CircleAllowed,
+            "SmartOnRestrictedFloors must block Circle AoE near unengaged mob on PoTD F141.");
+
+        // 3. Unengaged mob behind target in 25m x 4m line corridor blocks Line AoE (Chain Saw).
+        var behindInLine = DeepDungeonSmartAoePolicy.Evaluate(
+            SmartAoeMode.SmartAlways, playerPos, targetPos, 0.5f, 2.0f,
+            [
+                new SmartAoeEnemy(1, targetPos, 0.5f, true, true),
+                new SmartAoeEnemy(3, new Vector3(1.5f, 0f, 22f), 0.5f, false, false),
+            ]);
+        Assert(behindInLine.CircleAllowed && !behindInLine.LineAllowed && behindInLine.UnengagedInLine == 1,
+            "Unengaged mob in 25m corridor must block Line AoE while keeping Circle AoE clear.");
+
+        // 4. Cone AoE: 3 engaged mobs safe -> allowed; adding 1 unengaged mob inside 12m cone -> blocked.
+        var threeEngaged = DeepDungeonSmartAoePolicy.Evaluate(
+            SmartAoeMode.SmartAlways, playerPos, targetPos, 0.5f, 2.0f,
+            [
+                new SmartAoeEnemy(1, targetPos, 0.5f, true, true),
+                new SmartAoeEnemy(2, new Vector3(-2f, 0f, 9f), 0.5f, true, false),
+                new SmartAoeEnemy(3, new Vector3(2f, 0f, 9f), 0.5f, true, false),
+            ]);
+        Assert(threeEngaged.ConeAllowed && threeEngaged.EngagedInCone == 3,
+            "Three engaged mobs in cone with zero unengaged mobs must allow Cone AoE.");
+        var threeEngagedPlusUnpulled = DeepDungeonSmartAoePolicy.Evaluate(
+            SmartAoeMode.SmartAlways, playerPos, targetPos, 0.5f, 2.0f,
+            [
+                new SmartAoeEnemy(1, targetPos, 0.5f, true, true),
+                new SmartAoeEnemy(2, new Vector3(-2f, 0f, 9f), 0.5f, true, false),
+                new SmartAoeEnemy(3, new Vector3(2f, 0f, 9f), 0.5f, true, false),
+                new SmartAoeEnemy(4, new Vector3(5f, 0f, 10f), 0.5f, false, false),
+            ]);
+        Assert(!threeEngagedPlusUnpulled.ConeAllowed && threeEngagedPlusUnpulled.UnengagedInCone == 1,
+            "Any unengaged mob inside extended cone must block Cone AoE.");
+
+        // 5. SingleTargetOnly / blocked Circle MUST STILL use Wildfire, Hypercharge, Reassemble, Drill!
+        var stOnly = DeepDungeonSmartAoePolicy.Evaluate(
+            SmartAoeMode.SingleTargetOnly, playerPos, targetPos, 0.5f, 2.0f,
+            [new SmartAoeEnemy(1, targetPos, 0.5f, true, true)]);
+        var wfDecision = DeepDungeonMachinistPolicy.Decide(BaseInput(stOnly));
+        Assert(wfDecision.ActionId == MchActionIds.Wildfire,
+            $"SingleTargetOnly must still cast Wildfire (got {wfDecision.ActionId}).");
+
+        var hcDecision = DeepDungeonMachinistPolicy.Decide(BaseInput(stOnly) with { Wildfire = Cooling(60f) });
+        Assert(hcDecision.ActionId == MchActionIds.Hypercharge,
+            $"SingleTargetOnly must still cast Hypercharge (got {hcDecision.ActionId}).");
+
+        var reassembleBeforeDrill = DeepDungeonMachinistPolicy.Decide(BaseInput(stOnly) with
+        {
+            Drill = Ready(),
+            Wildfire = Cooling(60f),
+            Hypercharge = Cooling(10f),
+            Heat = 20,
+            Battery = 20
+        });
+        Assert(reassembleBeforeDrill.ActionId == MchActionIds.Reassemble,
+            $"SingleTargetOnly must still cast Reassemble before Drill (got {reassembleBeforeDrill.ActionId}).");
+
+        var drillDecision = DeepDungeonMachinistPolicy.Decide(BaseInput(stOnly, canWeave: false) with
+        {
+            Drill = Ready(),
+            HasReassembled = true
+        });
+        Assert(drillDecision.ActionId == MchActionIds.Drill,
+            $"SingleTargetOnly must still cast Drill (got {drillDecision.ActionId}).");
+
+        // 6. Smart Circle blocked: Ricochet skipped, GaussRound (Lv60 single target) fires; at Lv92 DoubleCheck also skipped!
+        var ogcdOnlyInput = BaseInput(nearCircle, level: 60, canWeave: true, canGcd: false) with
+        {
+            Wildfire = Cooling(60f),
+            Hypercharge = Cooling(10f),
+            Reassemble = Cooling(30f),
+            QueenOrRook = Cooling(10f),
+            Heat = 20,
+            Battery = 20
+        };
+        var lv60Gauss = DeepDungeonMachinistPolicy.Decide(ogcdOnlyInput);
+        Assert(lv60Gauss.ActionId == MchActionIds.GaussRound,
+            $"When Circle AoE is blocked at Lv60, must skip Ricochet and fire single-target GaussRound (got {lv60Gauss.ActionId}).");
+
+        var lv92Blocked = DeepDungeonMachinistPolicy.Decide(ogcdOnlyInput with { PlayerLevel = 92 });
+        Assert(lv92Blocked.ActionId == 0,
+            $"When Circle AoE is blocked at Lv92+, DoubleCheck and Checkmate must both be suppressed (got {lv92Blocked.ActionId}).");
+
+        var lv60RicochetSafe = DeepDungeonMachinistPolicy.Decide(ogcdOnlyInput with { SmartAoe = isolated });
+        Assert(lv60RicochetSafe.ActionId == MchActionIds.Ricochet,
+            $"When Circle AoE is safe and Ricochet has higher charges, must fire Ricochet (got {lv60RicochetSafe.ActionId}).");
+
+        // 7. Ability Prohibition (Status 1092/5): NEVER emits any oGCD, cleanly emits GCD instead!
+        var banInput = BaseInput(isolated, abilitiesProhibited: true, canWeave: true, canGcd: false) with
+        {
+            TargetCastInterruptible = true,
+            PlayerCurrentHp = 2000
+        };
+        var banOgcd = DeepDungeonMachinistPolicy.Decide(banInput);
+        Assert(banOgcd.ActionId == 0,
+            $"Ability Prohibition must suppress ALL oGCDs (got {banOgcd.ActionId}).");
+
+        var banGcd = DeepDungeonMachinistPolicy.Decide(banInput with { CanUseGcd = true, Drill = Ready() });
+        Assert(banGcd.ActionId == MchActionIds.Drill && !banGcd.IsOgcd,
+            $"Ability Prohibition must still cast Drill GCD cleanly (got {banGcd.ActionId}).");
+
+        // 8. Interrupt priority & Overheat HeatBlast & Combo expiry save
+        var interruptDecision = DeepDungeonMachinistPolicy.Decide(BaseInput(isolated) with { TargetCastInterruptible = true });
+        Assert(interruptDecision.ActionId == MchActionIds.HeadGraze,
+            $"Interruptible target cast must trigger Head Graze immediately (got {interruptDecision.ActionId}).");
+
+        var overheatDecision = DeepDungeonMachinistPolicy.Decide(BaseInput(isolated, canWeave: false) with
+        {
+            IsOverheated = true,
+            OverheatRemaining = 6.0f
+        });
+        Assert(overheatDecision.ActionId == MchActionIds.HeatBlast,
+            $"Overheated single target must cast Heat Blast (got {overheatDecision.ActionId}).");
+
+        var comboSave = DeepDungeonMachinistPolicy.Decide(BaseInput(isolated, canWeave: false) with
+        {
+            ComboAction = MchActionIds.SlugShot,
+            ComboRemaining = 3.5f,
+            Drill = Ready()
+        });
+        Assert(comboSave.ActionId == MchActionIds.CleanShot,
+            $"Expiring SlugShot combo must finish CleanShot before Drill (got {comboSave.ActionId}).");
+
+        // 9. Solo Deep Dungeon normal mob with food-boosted PlayerMaxHp (e.g., PoTD F39 mob 4148 HP vs player 6012 MaxHp):
+        //    Wildfire, Hypercharge, and Rook/Queen must ALL fire cleanly instead of stalling!
+        var ddMobInput = BaseInput(isolated, level: 52, isBoss: false) with
+        {
+            PlayerCurrentHp = 6012,
+            PlayerMaxHp = 6012,
+            TargetCurrentHp = 4148,
+            TargetMaxHp = 4148,
+            Heat = 65,
+            Battery = 50
+        };
+        Assert(DeepDungeonMachinistPolicy.Decide(ddMobInput).ActionId == MchActionIds.Wildfire,
+            "Healthy solo DD normal mob (4148 HP vs 6012 PlayerMaxHp) must trigger Wildfire.");
+        Assert(DeepDungeonMachinistPolicy.Decide(ddMobInput with { Wildfire = Cooling(60f) }).ActionId == MchActionIds.Hypercharge,
+            "Healthy solo DD normal mob must trigger Hypercharge at 65 Heat.");
+        Assert(DeepDungeonMachinistPolicy.Decide(ddMobInput with { Wildfire = Cooling(60f), Hypercharge = Cooling(10f), Heat = 20, Reassemble = Cooling(30f) }).ActionId == MchActionIds.RookAutoturret,
+            "Healthy solo DD normal mob must summon Rook/Queen at 50 Battery.");
+        Assert(DeepDungeonMachinistPolicy.Decide(ddMobInput with { HasWildfireActive = true }).ActionId != MchActionIds.Wildfire,
+            "Must never re-cast Wildfire while Wildfire is already active (prevents Detonator misfire).");
+
+        // 10. Pre-boss floor (F9/19/.../189): hold Wildfire, Barrel Stabilizer, and Queen/Rook when passage is open
+        //     or target is <= 65% HP so we enter the Boss floor with full burst ready.
+        var preBossOpen = ddMobInput with { IsPreBossFloor = true, PassageOpen = true };
+        var preBossDecision = DeepDungeonMachinistPolicy.Decide(preBossOpen);
+        Assert(preBossDecision.ActionId != MchActionIds.Wildfire &&
+               preBossDecision.ActionId != MchActionIds.BarrelStabilizer &&
+               preBossDecision.ActionId != MchActionIds.RookAutoturret,
+            $"Pre-boss floor with passage open must hold long burst CDs (got {preBossDecision.ActionId}).");
+    }
+
+    private static void TestAutoFoodPolicy()
+    {
+        Assert(AutoFoodPolicy.RefreshThresholdSeconds == 300f,
+            "AutoFood threshold must be fixed at 300 seconds (5 minutes).");
+        Assert(!AutoFoodPolicy.IsWithinScope(onlyInDeepDungeonOrFsd: true, fsdActive: false, inDeepDungeon: false),
+            "Scoped AutoFood must stay idle outside Deep Dungeon when FSD is not active.");
+        Assert(AutoFoodPolicy.IsWithinScope(onlyInDeepDungeonOrFsd: true, fsdActive: true, inDeepDungeon: false),
+            "Scoped AutoFood must run while FSD is active (e.g. preparing outside entrance).");
+        Assert(AutoFoodPolicy.IsWithinScope(onlyInDeepDungeonOrFsd: true, fsdActive: false, inDeepDungeon: true),
+            "Scoped AutoFood must run inside Deep Dungeon.");
+        var (hqFallbackIsHq, hqFallbackCount) = AutoFoodPolicy.ResolveAvailableQuality(preferHq: true, fallbackToNq: true, hqCount: 0, nqCount: 12);
+        Assert(!hqFallbackIsHq && hqFallbackCount == 12,
+            "When HQ is depleted and fallbackToNq is enabled, must fall back to NQ stock.");
+        var (noFallbackIsHq, noFallbackCount) = AutoFoodPolicy.ResolveAvailableQuality(preferHq: true, fallbackToNq: false, hqCount: 0, nqCount: 12);
+        Assert(noFallbackIsHq && noFallbackCount == 0,
+            "When fallbackToNq is disabled, depleted HQ must report 0 available.");
+
+        // No Well Fed -> must eat when idle & item available
+        Assert(AutoFoodPolicy.ShouldAttemptEat(
+            enabled: true, selectedItemId: 44178, availableCount: 10,
+            isPvP: false, isDead: false, isTransitioning: false, isBusyOrOccupied: false,
+            inCombat: false, isCasting: false, actionsBlocked: false, itemsProhibited: false,
+            playerIncapacitated: false, hasWellFed: false, wellFedRemainingSeconds: 0f,
+            nowTickMs: 10_000, lastAttemptTickMs: 0),
+            "Should eat when Well Fed is absent.");
+
+        // 299s remaining (< 5 min) -> must refresh
+        Assert(AutoFoodPolicy.ShouldAttemptEat(
+            enabled: true, selectedItemId: 44178, availableCount: 10,
+            isPvP: false, isDead: false, isTransitioning: false, isBusyOrOccupied: false,
+            inCombat: false, isCasting: false, actionsBlocked: false, itemsProhibited: false,
+            playerIncapacitated: false, hasWellFed: true, wellFedRemainingSeconds: 299f,
+            nowTickMs: 10_000, lastAttemptTickMs: 0),
+            "Should refresh food when remaining duration is under 5 minutes.");
+
+        // 301s remaining (>= 5 min) -> must NOT eat
+        Assert(!AutoFoodPolicy.ShouldAttemptEat(
+            enabled: true, selectedItemId: 44178, availableCount: 10,
+            isPvP: false, isDead: false, isTransitioning: false, isBusyOrOccupied: false,
+            inCombat: false, isCasting: false, actionsBlocked: false, itemsProhibited: false,
+            playerIncapacitated: false, hasWellFed: true, wellFedRemainingSeconds: 301f,
+            nowTickMs: 10_000, lastAttemptTickMs: 0),
+            "Must not eat food when >= 5 minutes remain.");
+
+        // In combat / Items Prohibited (1094) / retry cooldown / 0 stock -> must NOT eat
+        Assert(!AutoFoodPolicy.ShouldAttemptEat(
+            enabled: true, selectedItemId: 44178, availableCount: 10,
+            isPvP: false, isDead: false, isTransitioning: false, isBusyOrOccupied: false,
+            inCombat: true, isCasting: false, actionsBlocked: false, itemsProhibited: false,
+            playerIncapacitated: false, hasWellFed: false, wellFedRemainingSeconds: 0f,
+            nowTickMs: 10_000, lastAttemptTickMs: 0),
+            "Must not eat food while in combat.");
+
+        Assert(!AutoFoodPolicy.ShouldAttemptEat(
+            enabled: true, selectedItemId: 44178, availableCount: 10,
+            isPvP: false, isDead: false, isTransitioning: false, isBusyOrOccupied: false,
+            inCombat: false, isCasting: false, actionsBlocked: false, itemsProhibited: true,
+            playerIncapacitated: false, hasWellFed: false, wellFedRemainingSeconds: 0f,
+            nowTickMs: 10_000, lastAttemptTickMs: 0),
+            "Must not attempt food under Deep Dungeon Item Prohibition (1094).");
+
+        Assert(!AutoFoodPolicy.ShouldAttemptEat(
+            enabled: true, selectedItemId: 44178, availableCount: 10,
+            isPvP: false, isDead: false, isTransitioning: false, isBusyOrOccupied: false,
+            inCombat: false, isCasting: false, actionsBlocked: false, itemsProhibited: false,
+            playerIncapacitated: false, hasWellFed: false, wellFedRemainingSeconds: 0f,
+            nowTickMs: 11_000, lastAttemptTickMs: 10_000),
+            "Must respect 3-second retry cooldown.");
     }
 
     private static void Assert(bool condition, string message)

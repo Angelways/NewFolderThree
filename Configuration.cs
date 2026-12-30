@@ -23,6 +23,16 @@ public sealed class Configuration : IPluginConfiguration, IFsdSettingsStore
     public Dictionary<uint, DeepDungeonSpeedProfile> DeepDungeonSpeedProfiles { get; set; } = new();
     public bool PtKnockbackPreventionEnabled { get; set; } = true;
     public bool DeepDungeonForceMoveEnabled { get; set; } = true;
+    public bool BuiltInMachinistRotationEnabled { get; set; } = true;
+    public SmartAoeMode MachinistSmartAoeMode { get; set; } = SmartAoeMode.SmartOnRestrictedFloors;
+    public float MachinistSmartAoeBuffer { get; set; } = 2.0f;
+    public bool MachinistAutoDisableRsr { get; set; } = true;
+    public bool MachinistActiveOutsideFsdInDeepDungeon { get; set; }
+    public bool AutoFoodEnabled { get; set; }
+    public uint AutoFoodItemId { get; set; }
+    public bool AutoFoodItemIsHq { get; set; }
+    public bool AutoFoodOnlyInDeepDungeonOrFsd { get; set; } = true;
+    public bool AutoFoodFallbackToNq { get; set; } = true;
     public bool CommunityTelemetryEnabled { get; set; } = true;
     public string CommunityEvidenceInstallationToken { get; set; } = string.Empty;
 

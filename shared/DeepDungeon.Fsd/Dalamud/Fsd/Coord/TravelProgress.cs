@@ -53,7 +53,7 @@ internal sealed class TravelProgress(long id)
     }
 
     internal FailureKind? Observe(in NavigationReceipt receipt, float dt, int limit, float distance,
-        bool allowReposition = false)
+        bool allowReposition = false, float stallThresholdSeconds = 30f)
     {
         if (!receipt.OwnsMovement || receipt.Status == NavigationStatus.Blocked || receipt.HazardIntervening)
             return null;
@@ -73,10 +73,11 @@ internal sealed class TravelProgress(long id)
 
         // An outstanding query can stall before any route exists. A completed
         // failure can be returned on many frames between two planning slices.
+        float threshold = Math.Max(3f, stallThresholdSeconds);
         var failed = receipt.Status is NavigationStatus.NoPath or NavigationStatus.Failed &&
             receipt.FailedPlanId != 0 && receipt.FailedPlanId != _lastFailedPlan;
-        if ((_stalled < 30 && !failed) || _failureCooldown > 0) return null;
-        if (_stalled >= 30 && receipt.Status == NavigationStatus.Unavailable)
+        if ((_stalled < threshold && !failed) || _failureCooldown > 0) return null;
+        if (_stalled >= threshold && receipt.Status == NavigationStatus.Unavailable)
             return FailureKind.ObservationUnavailable;
         _stalled = 0;
         _lastFailedPlan = receipt.FailedPlanId;

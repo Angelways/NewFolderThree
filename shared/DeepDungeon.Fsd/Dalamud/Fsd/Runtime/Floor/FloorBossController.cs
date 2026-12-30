@@ -38,7 +38,17 @@ internal sealed partial class FloorBossController : IDisposable
     internal string MovementStrategyName => _movementStrategy?.Name ?? "spin";
     internal bool MovementStarted => _movementStarted;
     internal bool AllowsCombatAssist => _movementFailure == null &&
-        (UsesSpinStrategy || _lastMechanicReadiness?.Kind == EncounterReadinessKind.Ready);
+        (UsesSpinStrategy ? CanEngageSpinBoss() : _lastMechanicReadiness?.Kind == EncounterReadinessKind.Ready);
+
+    private bool CanEngageSpinBoss()
+    {
+        if (Service.Condition[ConditionFlag.InCombat])
+            return true;
+        if (!_movementStarted || Service.LocalPlayer is not { IsDead: false } player)
+            return false;
+        var boss = Runtime.Helpers.CombatTargetingHelpers.PickNearestHostile(60f, out _);
+        return boss != null && Vector3.Distance(player.Position, boss.Position) <= 6.5f;
+    }
     internal bool RequestsNorthCamera => _movementStarted && _movementStrategy?.RequestsNorthCamera == true;
     private bool BossNavigationResolved { get; set; }
     private string Status { set => _setStatus(value); }

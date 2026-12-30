@@ -125,12 +125,18 @@ internal sealed class QuotaSearch
     internal void BreakContact() => _seconds = 0;
     internal void Reset() { _room = null; _travel = null; BreakContact(); }
 
-    internal WorkResult Update(SiteSearchBoundary search, NavigationSurface nav, Vector3 player, float dt)
+    internal WorkResult Update(
+        SiteSearchBoundary search,
+        NavigationSurface nav,
+        Vector3 player,
+        float dt,
+        bool preferOtherRooms = false,
+        Func<global::Dalamud.Game.ClientState.Objects.Types.IBattleNpc, bool>? isAllowedTarget = null)
     {
         if (!_room.HasValue && Environment.TickCount64 >= _nextSearch)
         {
             _nextSearch = Environment.TickCount64 + 500;
-            var result = search.NextQuotaSearchRoom(player);
+            var result = search.NextQuotaSearchRoom(player, preferOtherRooms, isAllowedTarget);
             _room = result.Room;
             if (result.Available) _seconds = 0;
         }

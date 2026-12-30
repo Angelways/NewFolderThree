@@ -28,7 +28,10 @@ internal sealed unsafe class SiteSearchBoundary
     private readonly HashSet<int> _quotaSearchedRooms = new();
     private readonly HashSet<int> _quotaFailedRooms = new();
 
-    public QuotaSearchResult NextQuotaSearchRoom(Vector3 playerPosition)
+    public QuotaSearchResult NextQuotaSearchRoom(
+        Vector3 playerPosition,
+        bool preferOtherRooms = false,
+        Func<global::Dalamud.Game.ClientState.Objects.Types.IBattleNpc, bool>? isAllowedTarget = null)
     {
         var dd = _dd();
         if (dd == null) return default;
@@ -36,14 +39,63 @@ internal sealed unsafe class SiteSearchBoundary
         if ((uint)current >= RoomGraph.MaxRooms) return default;
         var rooms = RoomGraph.BuildReachableRoomOrder(dd, current);
         var route = new List<int>();
+
+        // When current room only has excluded mobs, prioritize any reachable other room
+        // that already has a live non-excluded combatant to open the passage cleanly.
+        if (preferOtherRooms && isAllowedTarget != null)
+        {
+            var roomCenters = new Dictionary<int, Vector3>(rooms.Count);
+            foreach (var r in rooms)
+            {
+                if (RoomCenter(r) is { } rc)
+                    roomCenters[r] = rc;
+            }
+            QuotaSearchRoom? mobRoom = null;
+            var mobBestHops = int.MaxValue;
+            var mobBestDist = float.PositiveInfinity;
+            foreach (var obj in Service.GameObjects)
+            {
+                if (obj is not global::Dalamud.Game.ClientState.Objects.Types.IBattleNpc npc ||
+                    (global::Dalamud.Game.ClientState.Objects.Enums.BattleNpcSubKind)npc.SubKind !=
+                        global::Dalamud.Game.ClientState.Objects.Enums.BattleNpcSubKind.Combatant ||
+                    !npc.IsTargetable || npc.IsDead || npc.CurrentHp == 0 ||
+                    !isAllowedTarget(npc))
+                {
+                    continue;
+                }
+                int targetRoom = RoomGraph.GetRoomIndexForPosition(roomCenters, npc.Position);
+                if ((uint)targetRoom >= RoomGraph.MaxRooms || targetRoom == current ||
+                    _quotaFailedRooms.Contains(targetRoom) ||
+                    !roomCenters.TryGetValue(targetRoom, out var center) ||
+                    !RoomGraph.TryBuildRoomRoute(dd, current, targetRoom, route))
+                {
+                    continue;
+                }
+                float dist = Vector3.DistanceSquared(playerPosition, center);
+                if (route.Count > mobBestHops || (route.Count == mobBestHops && dist >= mobBestDist))
+                    continue;
+                mobRoom = new(targetRoom, center);
+                mobBestHops = route.Count;
+                mobBestDist = dist;
+            }
+            if (mobRoom.HasValue)
+                return new(true, mobRoom);
+        }
+
         QuotaSearchRoom? best = null;
         var bestHops = int.MaxValue;
         var bestDistance = float.PositiveInfinity;
+        QuotaSearchRoom? fallbackCurrent = null;
         foreach (var room in rooms)
         {
             if (_quotaSearchedRooms.Contains(room) || _quotaFailedRooms.Contains(room)
                 || RoomCenter(room) is not { } center
                 || !RoomGraph.TryBuildRoomRoute(dd, current, room, route)) continue;
+            if (preferOtherRooms && room == current)
+            {
+                fallbackCurrent = new(room, center);
+                continue;
+            }
             var distance = Vector3.DistanceSquared(playerPosition, center);
             if (route.Count > bestHops || route.Count == bestHops && distance >= bestDistance) continue;
             best = new(room, center);
@@ -55,9 +107,32 @@ internal sealed unsafe class SiteSearchBoundary
             // Only restart a patrol that actually reached at least one room.
             // With no viable room the controller still checks live targets and
             // the gate on every tick, but cannot renew failed walks forever.
-            if (_quotaSearchedRooms.Count == 0) return default;
-            _quotaSearchedRooms.Clear();
-            _quotaFailedRooms.Clear();
+            if (_quotaSearchedRooms.Count > 0)
+            {
+                _quotaSearchedRooms.Clear();
+                _quotaFailedRooms.Clear();
+                if (preferOtherRooms)
+                {
+                    foreach (var room in rooms)
+                    {
+                        if (room == current || RoomCenter(room) is not { } center ||
+                            !RoomGraph.TryBuildRoomRoute(dd, current, room, route)) continue;
+                        var distance = Vector3.DistanceSquared(playerPosition, center);
+                        if (route.Count > bestHops || route.Count == bestHops && distance >= bestDistance) continue;
+                        best = new(room, center);
+                        bestHops = route.Count;
+                        bestDistance = distance;
+                    }
+                }
+            }
+            else if (fallbackCurrent.HasValue)
+            {
+                best = fallbackCurrent;
+            }
+            else
+            {
+                return default;
+            }
         }
         return new(true, best);
     }

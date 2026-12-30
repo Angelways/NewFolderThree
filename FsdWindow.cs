@@ -14,6 +14,8 @@ internal sealed class FsdWindow : Window
     private readonly FsdApplication _application;
     private readonly YAxisAdjustController _yAxis;
     private readonly CombatRecovery _combatRecovery;
+    private readonly DeepDungeonMachinistRotation _machinistRotation;
+    private readonly AutoFoodController _autoFood;
     private readonly ReconnectController _reconnect;
     private readonly Configuration _configuration;
     private readonly DeepDungeonSpeedController _potdSpeed;
@@ -24,13 +26,16 @@ internal sealed class FsdWindow : Window
     private string? _tutorialOpenError;
 
     public FsdWindow(FsdApplication application, YAxisAdjustController yAxis,
-        CombatRecovery combatRecovery, ReconnectController reconnect,
+        CombatRecovery combatRecovery, DeepDungeonMachinistRotation machinistRotation,
+        AutoFoodController autoFood, ReconnectController reconnect,
         Configuration configuration, DeepDungeonSpeedController potdSpeed, DeepDungeonMovementController movement)
         : base($"你是壞孩子###{ProductIdentity.InternalName}")
     {
         _application = application ?? throw new ArgumentNullException(nameof(application));
         _yAxis = yAxis ?? throw new ArgumentNullException(nameof(yAxis));
         _combatRecovery = combatRecovery;
+        _machinistRotation = machinistRotation ?? throw new ArgumentNullException(nameof(machinistRotation));
+        _autoFood = autoFood ?? throw new ArgumentNullException(nameof(autoFood));
         _reconnect = reconnect;
         _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
         _potdSpeed = potdSpeed ?? throw new ArgumentNullException(nameof(potdSpeed));
@@ -81,6 +86,7 @@ internal sealed class FsdWindow : Window
             ImGui.Separator();
             ImGui.Text("通用輔助");
             _application.DrawGeneralAssistantSettings();
+            _autoFood.Draw();
             _yAxis.DrawSettings();
             ImGui.EndDisabled();
             ImGui.EndTabItem();
@@ -89,6 +95,12 @@ internal sealed class FsdWindow : Window
         if (ImGui.BeginTabItem("深宮移速"))
         {
             DrawPotdSpeedSettings();
+            ImGui.EndTabItem();
+        }
+
+        if (ImGui.BeginTabItem("內建機工循環"))
+        {
+            _machinistRotation.Draw();
             ImGui.EndTabItem();
         }
 

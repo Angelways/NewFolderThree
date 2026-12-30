@@ -4,6 +4,8 @@ using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Game.ClientState.Objects.Types;
 using Gameplay.Dalamud.Movement;
 using PreEcho;
+using NativeBattleChara = FFXIVClientStructs.FFXIV.Client.Game.Character.BattleChara;
+using NativeGameObject = FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject;
 
 namespace DeepDungeon.Fsd.Dalamud.Movement
 {
@@ -57,6 +59,8 @@ namespace DeepDungeon.Fsd.Dalamud.Movement
         private long _lastRotSampleTimestamp;
         private bool _isTargetRotationLocked;
         private Vector2 _lastDirection = Vector2.UnitX;
+        private Vector2 _arenaCenter;
+        private bool _hasArenaCenter;
         private long _lastSpinTick, _nextGapLog;
         private bool _wasCasting;
 
@@ -105,6 +109,8 @@ namespace DeepDungeon.Fsd.Dalamud.Movement
             _lastSpinTick = _nextGapLog = 0;
             _wasCasting = false;
             WasCancelledByUser = false;
+            _arenaCenter = new Vector2(target.Position.X, target.Position.Z);
+            _hasArenaCenter = true;
 
             var player = Service.LocalPlayer;
             if (player != null)
@@ -293,7 +299,21 @@ namespace DeepDungeon.Fsd.Dalamud.Movement
             _wasCasting = isCasting;
             bool isLegacyMoveMode = OmenTools.DService.Instance().GameConfig.UiControl.TryGetUInt("MoveMode", out var mode) && mode == 1;
 
-            if (_adaptivePhase && !_isTargetMoving && dist <= CloseApproachReselectThreshold && (isCasting || _isTargetRotationLocked))
+            if (TryComputeHazardEscapeDirection(playerPos, targetPos, liveTarget as IBattleChara, out var escapeDirection))
+            {
+                if (escapeDirection.LengthSquared() > 1e-6f)
+                {
+                    _lastDirection = escapeDirection;
+                    _movement.ObserveUserInput = true;
+                    _movement.CancelOnManualInput = true;
+                    _movement.SetWorldDirectionalInput(escapeDirection);
+                    return _movement.ControlsAvailable;
+                }
+                _movement.Release();
+                return true;
+            }
+
+            if (_adaptivePhase && !_isTargetMoving && dist <= CloseApproachReselectThreshold && isCasting)
             {
                 if (TryComputeRearHoldDirection(radial, dist, player.Rotation, liveTarget.Rotation, isLegacyMoveMode, out var rearDirection))
                 {
@@ -325,6 +345,140 @@ namespace DeepDungeon.Fsd.Dalamud.Movement
             _movement.CancelOnManualInput = true;
             _movement.SetWorldDirectionalInput(direction);
             return _movement.ControlsAvailable;
+        }
+
+        private unsafe bool TryComputeHazardEscapeDirection(
+            Vector2 playerPos,
+            Vector2 bossPos,
+            IBattleChara? boss,
+            out Vector2 direction)
+        {
+            direction = default;
+            Span<(Vector2 Center, float PlayerSafe, float BossSafe, bool IsPersistent)> hazards = stackalloc (Vector2, float, float, bool)[16];
+            int count = 0;
+
+            if (boss is { IsCasting: true, Address: not 0 })
+            {
+                var castInfo = ((NativeBattleChara*)boss.Address)->GetCastInfo();
+                if (castInfo != null && castInfo->IsCasting)
+                {
+                    (float safeRadius, bool onBoss) = castInfo->ActionId switch
+                    {
+                        7142 or 6415 => (6.2f, false), // Ancient Eruption (F140 Ah Puch / F40 Ixtab)
+                        7146 => (9.5f, false),         // Accursed Pox (F140 Ah Puch)
+                        7158 => (9.5f, true),          // Douse (F170 Yulunggu)
+                        7161 => (9.5f, false),         // Electrogenesis (F170 Yulunggu)
+                        7163 => (8.0f, false),         // Charybdis (F180 Dendainsonne)
+                        7169 => (9.5f, false),         // Sap (F190 The Godfather)
+                        _ => (0f, false)
+                    };
+                    if (safeRadius > 0f && count < hazards.Length)
+                    {
+                        Vector2 center = onBoss
+                            ? bossPos
+                            : new Vector2(castInfo->TargetLocation.X, castInfo->TargetLocation.Z);
+                        if (float.IsFinite(center.X) && float.IsFinite(center.Y) &&
+                            (onBoss || center.LengthSquared() > 1f))
+                        {
+                            hazards[count++] = (center, safeRadius, 0f, false);
+                        }
+                    }
+                }
+            }
+
+            foreach (var obj in Service.GameObjects)
+            {
+                if (obj == null || obj.Address == 0 || count >= hazards.Length)
+                    continue;
+
+                (float playerSafe, float bossSafe, bool checkEventState) = obj.BaseId switch
+                {
+                    0x1E8EA9 => (5.8f, 6.8f, true),   // F140/F40 Ancient Eruption lethal bleed voidzone (R=4m)
+                    0x1E858E => (10.5f, 11.5f, true), // F160 Todesritter Hall of Sorrow voidzone (R=9m)
+                    0x1E9998 => (9.5f, 10.5f, true),  // F170 Yulunggu Douse puddle (R=8m)
+                    0x18F0 => (10.5f, 11.5f, false),  // F180 Dendainsonne Tornado voidzone (R=10m)
+                    _ => (0f, 0f, false)
+                };
+                if (playerSafe <= 0f)
+                    continue;
+
+                if (checkEventState && ((NativeGameObject*)obj.Address)->EventState == 7)
+                    continue;
+
+                hazards[count++] = (new Vector2(obj.Position.X, obj.Position.Z), playerSafe, bossSafe, true);
+            }
+
+            if (count == 0)
+                return false;
+
+            bool needsEscape = false;
+            for (int i = 0; i < count; i++)
+            {
+                var h = hazards[i];
+                if (Vector2.Distance(playerPos, h.Center) < h.PlayerSafe ||
+                    (h.IsPersistent && Vector2.Distance(bossPos, h.Center) < h.BossSafe))
+                {
+                    needsEscape = true;
+                    break;
+                }
+            }
+            if (!needsEscape)
+                return false;
+
+            Vector2 anchor = _hasArenaCenter ? _arenaCenter : bossPos;
+            Vector2 bestPoint = playerPos;
+            float bestScore = float.NegativeInfinity;
+
+            // Sample arena interior candidates (center + two rings) to pull boss & player clear of all hazards.
+            const int ringSamples = 16;
+            Span<float> ringRadii = [0f, 7.5f, 13.5f];
+            foreach (float radius in ringRadii)
+            {
+                int steps = radius <= 0.1f ? 1 : ringSamples;
+                for (int s = 0; s < steps; s++)
+                {
+                    float angle = s * (MathF.Tau / steps);
+                    Vector2 cand = radius <= 0.1f
+                        ? anchor
+                        : anchor + new Vector2(MathF.Sin(angle) * radius, MathF.Cos(angle) * radius);
+
+                    float minClearance = float.PositiveInfinity;
+                    float midPenalty = 0f;
+                    Vector2 mid = (playerPos + cand) * 0.5f;
+                    for (int i = 0; i < count; i++)
+                    {
+                        var h = hazards[i];
+                        float required = MathF.Max(h.PlayerSafe + 1.2f, h.BossSafe + 1.5f);
+                        float clearance = Vector2.Distance(cand, h.Center) - required;
+                        if (clearance < minClearance)
+                            minClearance = clearance;
+                        float midDist = Vector2.Distance(mid, h.Center);
+                        if (midDist < h.PlayerSafe - 0.5f)
+                            midPenalty += (h.PlayerSafe - midDist) * 4f;
+                    }
+
+                    // Prefer safe spots with ample clearance, breaking ties by proximity to player.
+                    float clampedClearance = MathF.Min(minClearance, 4f);
+                    float distToPlayer = Vector2.Distance(playerPos, cand);
+                    float score = clampedClearance * 10f - midPenalty - distToPlayer * 0.35f;
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        bestPoint = cand;
+                    }
+                }
+            }
+
+            Vector2 delta = bestPoint - playerPos;
+            if (delta.LengthSquared() <= 0.25f)
+            {
+                // Already standing at the best safe pull point; hold position while waiting for the boss to walk clear.
+                direction = default;
+                return true;
+            }
+
+            direction = Vector2.Normalize(delta);
+            return true;
         }
 
         private IGameObject? ResolveLiveTarget()

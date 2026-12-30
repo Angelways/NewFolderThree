@@ -1,4 +1,5 @@
 using PreEcho;
+using Gameplay.Dalamud.Movement;
 using Gameplay.Dalamud.World;
 using System.Numerics;
 using global::Dalamud.Utility;
@@ -28,6 +29,10 @@ internal sealed class DungeonExitController(bool returnToEntrance, uint entrance
     private static readonly uint[] RestWarpRowIds = [131612, 131236, 131298, 131517];
     private RunContext? _context;
     private NavigationHelper? _navigation;
+    private DirectMovementController? _unstuckMovement;
+    private long _unstuckUntil;
+    private Vector2 _unstuckDirection;
+    private long _unstuckCooldownUntil;
     private EntryDispatchGate _dispatch = new(InteractionTiming.GetTransitionRetryMilliseconds());
     private string _dutyPrompt = "", _resultTitle = "", _resultExit = "", _status = "";
     private readonly HashSet<string> _restPrompts = new(StringComparer.Ordinal);
@@ -40,6 +45,9 @@ internal sealed class DungeonExitController(bool returnToEntrance, uint entrance
     {
         _context = context;
         _navigation = new(context.Navigator);
+        _unstuckMovement?.Release();
+        _unstuckUntil = 0;
+        _unstuckCooldownUntil = 0;
         _dispatch = new(InteractionTiming.GetTransitionRetryMilliseconds());
         _nextRead = 0;
         _lastRequest = long.MinValue;
@@ -70,7 +78,7 @@ internal sealed class DungeonExitController(bool returnToEntrance, uint entrance
         var ctx = _context;
         if (ctx == null || Outcome == ExitOutcome.Completed) return Outcome;
         if (DutyState.IsClientTransitioning || ctx.Duty.IsTransitioning)
-        { _navigation?.Cancel(); SetStatus("等待退本過圖完成。"); return Outcome; }
+        { _navigation?.Cancel(); _unstuckMovement?.Release(); _unstuckUntil = 0; SetStatus("等待退本過圖完成。"); return Outcome; }
         long now = Environment.TickCount64;
         if (now < _nextRead) return Outcome;
         _nextRead = now + 100;
@@ -137,9 +145,51 @@ internal sealed class DungeonExitController(bool returnToEntrance, uint entrance
             if (player == null || exit == null || !exit.IsTargetable) return Outcome;
             if (!RestExitRange.HasArrived(player.Position, exit.Position))
             {
+                if (_unstuckUntil > now)
+                {
+                    _unstuckMovement?.SetWorldDirectionalInput(_unstuckDirection);
+                    SetStatus($"前往{(ctx.Duty.IsInDuty ? "終局" : "休息區")}出口：貼牆脫困中");
+                    return Outcome;
+                }
+                if (_unstuckUntil != 0)
+                {
+                    _unstuckMovement?.Release();
+                    _unstuckUntil = 0;
+                    _navigation?.Reset();
+                }
+
                 var nav = _navigation!.Navigate(exit.Position, player.Position, RestExitRange);
+                if (nav is NavigationState.Failed or NavigationState.StuckGiveUp &&
+                    now >= _unstuckCooldownUntil &&
+                    !Service.Condition[global::Dalamud.Game.ClientState.Conditions.ConditionFlag.InCombat])
+                {
+                    var delta = new Vector2(exit.Position.X - player.Position.X, exit.Position.Z - player.Position.Z);
+                    if (delta.LengthSquared() > 0.01f)
+                    {
+                        _navigation.Cancel();
+                        _unstuckDirection = Vector2.Normalize(delta);
+                        _unstuckMovement ??= new DirectMovementController("rest-exit-unstuck") { CancelOnManualInput = true };
+                        _unstuckMovement.SetWorldDirectionalInput(_unstuckDirection);
+                        _unstuckUntil = now + 1200;
+                        _unstuckCooldownUntil = now + 4000;
+                        SetStatus($"前往{(ctx.Duty.IsInDuty ? "終局" : "休息區")}出口：NavMesh 失效，直線脫困中");
+                        ctx.RecordDiagnostic?.Invoke("exit-wall-unstuck", new
+                        {
+                            territory = Service.ClientState.TerritoryType,
+                            player = new { player.Position.X, player.Position.Z },
+                            exit = new { exit.Position.X, exit.Position.Z },
+                            nav = nav.ToString()
+                        });
+                        return Outcome;
+                    }
+                }
                 SetStatus($"前往{(ctx.Duty.IsInDuty ? "終局" : "休息區")}出口：{nav}");
                 return Outcome;
+            }
+            if (_unstuckUntil != 0)
+            {
+                _unstuckMovement?.Release();
+                _unstuckUntil = 0;
             }
         }
         _navigation?.Cancel();
@@ -304,5 +354,12 @@ internal sealed class DungeonExitController(bool returnToEntrance, uint entrance
         _status = status;
         Service.Log.Info($"[DungeonExit] {status}");
     }
-    public void Dispose() { _navigation?.Cancel(); _context = null; }
+    public void Dispose()
+    {
+        _unstuckMovement?.Dispose();
+        _unstuckMovement = null;
+        _unstuckUntil = 0;
+        _navigation?.Cancel();
+        _context = null;
+    }
 }

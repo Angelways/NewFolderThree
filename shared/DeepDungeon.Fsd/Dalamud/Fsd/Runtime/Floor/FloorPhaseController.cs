@@ -62,6 +62,8 @@ namespace DeepDungeon.Fsd.Dalamud.Runtime.Floor
         internal bool UsesEncounterCoordination =>
             _floorRuntime is { IsDisposed: false, Boss.UsesSpinStrategy: false, UsesEncounterCoordination: true };
         internal bool BossRequestsNorthCamera => _floorRuntime?.Boss?.RequestsNorthCamera == true;
+        internal bool AllowsBossCombatAssist => _floorRuntime is not { Kind: FloorRuntimeKind.Boss, IsDisposed: false } runtime ||
+            runtime.Boss.AllowsCombatAssist;
         internal object? BossMovementSnapshot => _floorRuntime is { Kind: FloorRuntimeKind.Boss, IsDisposed: false } runtime
             ? new { strategy = runtime.Boss.MovementStrategyName, running = runtime.Boss.MovementStarted,
                 northCamera = runtime.Boss.RequestsNorthCamera, combatReady = runtime.Boss.AllowsCombatAssist }

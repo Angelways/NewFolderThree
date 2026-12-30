@@ -152,6 +152,7 @@ internal sealed partial class FloorExplorationController : IDisposable
         if (_escape != null && _ctx.Encounters is EncounterMechanicHost observer)
             observer.EventObserved -= _escape.Observe;
         _groundPull.Interrupt();
+        ReleaseChestGroundHeight();
         _ctx.OrthosPull = default;
         NormalGraph = null;
         NativeIntuitionActive = null;

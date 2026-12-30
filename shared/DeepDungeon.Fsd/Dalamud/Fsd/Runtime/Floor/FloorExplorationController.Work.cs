@@ -109,6 +109,7 @@ internal sealed partial class FloorExplorationController
         _probe.Reset();
         _passage.Reset();
         _quota.BreakContact();
+        ReleaseChestGroundHeight();
         _idleAnchor = null;
         _lastWorkMs = 0;
         _executing = default;
@@ -305,7 +306,14 @@ internal sealed partial class FloorExplorationController
             return WorkResult.Wait("aggro-or-combat-end");
         }
         _idleAnchor = null;
-        return _quota.Update(_siteSearch!, _navigation!, player, dt);
+        bool preferOtherRooms = _lastChaseAcquisitionFailure == EnemyChaseAcquisitionFailure.Excluded;
+        return _quota.Update(
+            _siteSearch!,
+            _navigation!,
+            player,
+            dt,
+            preferOtherRooms,
+            npc => !_ctx.IsCombatTargetSuppressed(npc.GameObjectId) && _ctx.IsNewCombatTargetAllowed(npc));
     }
 }
 
