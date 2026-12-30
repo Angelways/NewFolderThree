@@ -634,7 +634,7 @@ internal sealed unsafe class DeepDungeonMachinistRotation : IDisposable
     public void Draw()
     {
         bool enabled = _configuration.BuiltInMachinistRotationEnabled;
-        bool changed = ImGui.Checkbox("啟用內建深宮機工循環（擺脫 RSR 依賴）", ref enabled);
+        bool changed = ImGui.Checkbox("啟用內建深宮機工循環", ref enabled);
 
         int mode = (int)_configuration.MachinistSmartAoeMode;
         if (mode < 0 || mode >= SmartAoeModeLabels.Length) mode = 0;
@@ -673,32 +673,7 @@ internal sealed unsafe class DeepDungeonMachinistRotation : IDisposable
             _configuration.BuiltInMachinistRotationEnabled = enabled;
             _configuration.SavePluginConfig();
         }
-
-        ImGui.Separator();
-        ImGui.TextWrapped($"目前狀態：{Status}");
-        ImGui.TextWrapped($"上次施放：{LastActionSummary}（累計 {TotalDispatches} 次：戰技 {GcdDispatches} / 能力 {OgcdDispatches}）");
-        ImGui.TextUnformatted($"量譜：熱量 {LastHeat} | 電量 {LastBattery} | 過熱：{(LastIsOverheated ? "是" : "否")}");
-        ImGui.TextUnformatted($"樓層限制：能力封印={(LastAbilitiesProhibited ? "是（已完全跳過能力技）" : "否")} | 戰技封印={(LastWeaponskillsProhibited ? "是" : "否")} | 本層 AOE 模式={EffectiveModeLabel(LastEffectiveAoeMode)}");
-        ImGui.TextUnformatted(
-            $"智能 AOE：圓形={(LastSmartAoe.CircleAllowed ? "安全" : $"攔截(未進戰 {LastSmartAoe.UnengagedInCircle})")} | " +
-            $"直線={(LastSmartAoe.LineAllowed ? "安全" : $"攔截(未進戰 {LastSmartAoe.UnengagedInLine})")} | " +
-            $"扇形={(LastSmartAoe.ConeAllowed ? $"安全(進戰 {LastSmartAoe.EngagedInCone})" : $"攔截(未進戰 {LastSmartAoe.UnengagedInCone})")}");
-        ImGui.TextDisabled($"統計：能力封印跳過 {AbilityBanSkips} 幀 | 智能 AOE 攔截 {SmartAoeBlocks} 幀");
-
-        ImGui.Separator();
-        ImGui.TextWrapped("循環特性（借鑒 AkiACR 與 RSR 並針對深宮獨狼優化）：");
-        ImGui.BulletText("完整 1–100 級循環：野火、超荷、整備、鑽頭、空氣錨/熱彈、飛鋸、掘地飛輪、全金屬爆發、槍管加熱、人偶、彈射/虹吸彈。");
-        ImGui.BulletText("智能 AOE：圓形(5m)/直線(25m)/扇形(12m) 實時掃描周圍未進戰怪，安全時打完整循環，有未進戰怪時自動降級純單體且不影響野火/超荷/整備/鑽頭。");
-        ImGui.BulletText("能力封印感知：檢測到深宮能力封印(1092)或失憶(5)時完全跳過能力技，絕不無效刷屏。");
-        ImGui.BulletText("深宮生存：自動傷頭打斷可中斷讀條、血量過低自動內丹/策動/武裝解除、嚴格遵守 FSD 背對凝視與首領 6.5m 就位門控。");
     }
-
-    private static string EffectiveModeLabel(SmartAoeMode mode) => mode switch
-    {
-        SmartAoeMode.SmartAlways => "智能檢測中",
-        SmartAoeMode.SingleTargetOnly => "純單體",
-        _ => "自由 AOE（非危險層）"
-    };
 
     public void Dispose()
     {
