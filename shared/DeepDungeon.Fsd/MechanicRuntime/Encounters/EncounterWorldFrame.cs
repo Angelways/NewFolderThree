@@ -79,7 +79,7 @@ public sealed class EncounterActors
     }
 }
 
-public readonly record struct MechanicPendingDisplacement(uint GlobalSequence, uint ActionId, ulong SourceId);
+public readonly record struct MechanicPendingDisplacement(uint GlobalSequence, uint ActionId, ulong SourceId, bool IsPull = false);
 public sealed record EncounterWorldFrame(DateTime Now, ushort Territory, ushort ContentFinderConditionId, ulong LocalPlayerId, ulong TargetId,
     ulong[] Party, EncounterActors Objects)
 {

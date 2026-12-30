@@ -122,9 +122,10 @@ public sealed partial class FsdApplication : IFsdApplication
         FsdStartAuthorizationCallback? tryAuthorizeFsdStart = null,
         Func<string?>? fsdStartDenialNoticeProvider = null,
         Action<DeepDungeonStateSnapshot>? stateObserver = null,
-        Func<float>? movementSpeedProvider = null)
+        Func<float>? movementSpeedProvider = null,
+        Func<bool>? knockbackPreventedProvider = null)
     {
-        var host = new EncounterMechanicHost(pluginInterface, ReadScopeVersion);
+        var host = new EncounterMechanicHost(pluginInterface, ReadScopeVersion, knockbackPreventedProvider: knockbackPreventedProvider);
         try
         {
             var app = new FsdApplication(pluginInterface, settingsStore, hostIdentity, hostVersion,

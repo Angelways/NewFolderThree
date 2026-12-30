@@ -223,8 +223,9 @@ internal sealed unsafe class EncounterSampler
             var effects = (ulong*)&copy;
             for (var i = 0; i < 8; ++i)
             {
-                if ((byte)effects[i] is not (31 or 32 or 33)) continue;
-                (pending ??= new()).Add(new(entry.GlobalSequence, entry.ActionId, entry.Source.ObjectId));
+                byte kind = (byte)effects[i];
+                if (kind is not (31 or 32 or 33)) continue;
+                (pending ??= new()).Add(new(entry.GlobalSequence, entry.ActionId, entry.Source.ObjectId, IsPull: kind is 32 or 33));
                 break;
             }
         }

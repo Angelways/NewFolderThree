@@ -43,6 +43,7 @@ internal sealed class DeepDungeonMovementController : IDisposable
 
     public bool KnockbackAvailable => _knockback != null && !_knockbackFailed;
     public bool ForceMoveAvailable => _movementPermission != null && !_movementPermissionFailed;
+    public bool IsKnockbackPrevented => Volatile.Read(ref _protectedPlayer) != 0 && InDeepDungeon;
 
     public void Update(in DeepDungeonStateSnapshot duty)
     {

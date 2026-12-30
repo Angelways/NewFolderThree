@@ -13,10 +13,11 @@ namespace Gameplay.Dalamud.Encounter;
 public sealed partial class EncounterMechanicHost : IEncounterSource, IDisposable
 {
     public EncounterMechanicHost(global::Dalamud.Plugin.IDalamudPluginInterface pluginInterface, Func<ulong>? scopeVersionProvider = null,
-        EncounterStrategyConfig? strategy = null)
+        EncounterStrategyConfig? strategy = null, Func<bool>? knockbackPreventedProvider = null)
     {
         _scopeVersion = scopeVersionProvider;
         _strategy = strategy;
+        _knockbackPreventedProvider = knockbackPreventedProvider;
         ArgumentNullException.ThrowIfNull(pluginInterface);
         pluginInterface.Create<Service>(Array.Empty<object>());
     }
@@ -44,6 +45,7 @@ public sealed partial class EncounterMechanicHost : IEncounterSource, IDisposabl
     private ushort _healthTerritory = ushort.MaxValue;
     private readonly Func<ulong>? _scopeVersion;
     private readonly EncounterStrategyConfig? _strategy;
+    private readonly Func<bool>? _knockbackPreventedProvider;
     private ulong _healthFloor;
 
     public bool IsAvailable { get; private set; }
@@ -115,6 +117,7 @@ public sealed partial class EncounterMechanicHost : IEncounterSource, IDisposabl
             _castLocations?.BeginFrame((ushort)Service.ClientState.TerritoryType, now, Service.LocalPlayer != null);
             if (_castLocations?.Failure is { } castFailure) throw new InvalidOperationException(castFailure);
             var frame = _sampler.Capture(_castLocations, now, _context.Displacements, _eventBuffer);
+            _context.KnockbackPrevented = _knockbackPreventedProvider?.Invoke() == true;
             _context.Update(frame);
             if (EventObserved is { } observe)
                 foreach (var observation in frame.Events) observe(observation);

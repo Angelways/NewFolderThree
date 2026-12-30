@@ -59,6 +59,7 @@ internal static class Program
         passed += Run("evidence-instance-context-projection", TestEvidenceInstanceContextProjection);
         passed += Run("deep-dungeon-machinist-smart-aoe-and-rotation", TestDeepDungeonMachinistRotation);
         passed += Run("auto-food-threshold-and-gates", TestAutoFoodPolicy);
+        passed += Run("pt90-knockback-prevention-and-awaiting-displacement-failsafe", TestPt90KnockbackPreventionAndAwaitingDisplacementFailsafe);
         Console.WriteLine($"NewFolderThree contract tests: {passed} passed");
         return 0;
     }
@@ -2082,6 +2083,81 @@ internal static class Program
             playerIncapacitated: false, hasWellFed: false, wellFedRemainingSeconds: 0f,
             nowTickMs: 11_000, lastAttemptTickMs: 10_000),
             "Must respect 3-second retry cooldown.");
+    }
+
+    private static void TestPt90KnockbackPreventionAndAwaitingDisplacementFailsafe()
+    {
+        var actors = new EncounterActors();
+        Vector3 bossPos = new(-314.1421f, 0f, -314.1421f);
+        Vector3 playerPos = new(-312.93845f, 0f, -310.93964f);
+        actors.Add(new(1, 0) { IsAlly = true, InCombat = true, Position = playerPos });
+        actors.Add(new(2, 0x48F5) { IsTargetable = true, InCombat = true, Position = bossPos });
+        var t0 = new DateTime(2026, 12, 30, 15, 27, 33, DateTimeKind.Utc);
+        var pendingKb = new MechanicPendingDisplacement(41822, 44266, 2, IsPull: false);
+        var pendingPull = new MechanicPendingDisplacement(41823, 44082, 2, IsPull: true);
+
+        // 1. FilterPreventedKnockbacks strips pure knockbacks (e.g. PT90 Action 44266) while preserving pulls (PT99 Action 44082)
+        var kbForecast = new KnockbackPrediction(
+            new DisplacementSource(new WPos(-314, -314), 30, t0.AddSeconds(5), null, default,
+                DisplacementKind.DirForward, 0, [], 2, false, 44266, true),
+            false, false, 0.5f, 0);
+        var pullForecast = new KnockbackPrediction(
+            new DisplacementSource(new WPos(-600, -300), 20, t0.AddSeconds(5), null, default,
+                DisplacementKind.TowardsOrigin, 2, [], 2, false, 44082, true),
+            false, false, 0.5f, 0) { PullSpeed = 20 };
+        var filtered = EncounterContext.FilterPreventedKnockbacks([kbForecast, pullForecast]);
+        Assert(filtered.Length == 1 && filtered[0].Source.ActionID == 44082,
+            "Knockback prevention must filter out knockback forecasts (44266) while keeping pull forecasts (44082).");
+
+        // 2. With KnockbackPrevented = true (PT 71-99 防击退), PT90 Action 44266 pending knockback (IsPull=false)
+        //    must NOT trigger AwaitingDisplacement or lock movement!
+        var preventedCtx = new EncounterContext { KnockbackPrevented = true };
+        preventedCtx.Update(new(t0, 1289, 0, 1, 2, [1], actors)
+        {
+            PendingDisplacements = [pendingKb]
+        });
+        var snapPendingPrevented = preventedCtx.Capture();
+        Assert(snapPendingPrevented?.Hints?.AwaitingDisplacement != true &&
+               (preventedCtx.Restrictions(snapPendingPrevented?.Hints) & ExecutionRestrictions.Movement) == 0,
+            "With KnockbackPrevented=true, pending knockback (IsPull=false) must never lock movement.");
+
+        // Pulls (IsPull=true) must still be honored even when KnockbackPrevented=true (within timeout).
+        preventedCtx.Update(new(t0.AddSeconds(6.2), 1289, 0, 1, 2, [1], actors)
+        {
+            PendingDisplacements = [pendingPull]
+        });
+        var snapPendingPull = preventedCtx.Capture();
+        Assert(snapPendingPull?.Hints?.AwaitingDisplacement == true,
+            "Pending pull (IsPull=true) must still set AwaitingDisplacement within the failsafe window.");
+
+        // 2. With KnockbackPrevented = false, a stale pending displacement (e.g. knockback immunity / client delay)
+        //    may lock briefly within MaxAwaitingDisplacementDuration (1.0s), then MUST release so movement never deadlocks!
+        var normalCtx = new EncounterContext { KnockbackPrevented = false };
+        normalCtx.Update(new(t0, 1289, 0, 1, 2, [1], actors)
+        {
+            PendingDisplacements = [pendingKb]
+        });
+        var snapStart = normalCtx.Capture();
+        Assert(snapStart?.Hints?.AwaitingDisplacement == true &&
+               (normalCtx.Restrictions(snapStart?.Hints) & ExecutionRestrictions.Movement) != 0,
+            "Initially pending displacement without prevention must set AwaitingDisplacement.");
+
+        normalCtx.Update(new(t0.AddMilliseconds(500), 1289, 0, 1, 2, [1], actors)
+        {
+            PendingDisplacements = [pendingKb]
+        });
+        var snapMid = normalCtx.Capture();
+        Assert(snapMid?.Hints?.AwaitingDisplacement == true,
+            "Pending displacement at 0.5s must remain within the 1.0s failsafe window.");
+
+        normalCtx.Update(new(t0.AddMilliseconds(1100), 1289, 0, 1, 2, [1], actors)
+        {
+            PendingDisplacements = [pendingKb]
+        });
+        var snapTimedOut = normalCtx.Capture();
+        Assert(snapTimedOut?.Hints?.AwaitingDisplacement != true &&
+               (normalCtx.Restrictions(snapTimedOut?.Hints) & ExecutionRestrictions.Movement) == 0,
+            "Stale pending displacement exceeding 1.0s must release AwaitingDisplacement and unlock movement.");
     }
 
     private static void Assert(bool condition, string message)

@@ -208,12 +208,17 @@ internal abstract class EncounterModule(WPos center, ArenaBounds bounds)
 
 public sealed class EncounterContext
 {
+    public static readonly TimeSpan MaxAwaitingDisplacementDuration = TimeSpan.FromMilliseconds(1000);
+
     private EncounterModule? _module;
     private EncounterModule? _ordinary;
     private (ushort Zone, ulong Player, ulong Boss) _identity;
+    private (uint Sequence, uint ActionId, ulong SourceId) _awaitingDisplacementKey;
+    private DateTime _awaitingDisplacementSinceUtc;
     internal EncounterWorldFrame Frame { get; private set; } = null!;
     internal EncounterActor? Boss { get; private set; }
     public DisplacementTimingTracker Displacements { get; } = new();
+    public bool KnockbackPrevented { get; set; }
     private readonly Dictionary<Type, object> _areaState = new();
     internal T AreaState<T>() where T : class, new() =>
         _areaState.TryGetValue(typeof(T), out var state) ? (T)state : (T)(_areaState[typeof(T)] = new T());
@@ -257,6 +262,11 @@ public sealed class EncounterContext
         if (_module == null && Boss is { } candidate && Player != null) _module = EncounterCatalog.Create(candidate.OID);
         if (Boss is { IsDead: false, IsTargetable: true, InCombat: true }) Active = true;
         if (Boss is not { IsDead: false } || Player is not { IsDead: false }) Active = false;
+        if (reset || Player is not { IsDead: false })
+        {
+            _awaitingDisplacementKey = default;
+            _awaitingDisplacementSinceUtc = default;
+        }
         Displacements.ObserveFrame(frame, reset || Player is not { IsDead: false });
         _module?.ObserveFrame(this);
         if (Player != null)
@@ -267,7 +277,8 @@ public sealed class EncounterContext
                     _module?.ObserveEffect(this, effect);
                     KnockbackMotionData.Observe(effect);
                     Displacements.ObserveEffect(effect, caster, EncounterChaseSequence.Position(Player.Value).ToVec2(),
-                        (_module ?? _ordinary)?.DisplacementForecastActor(effect) ?? effect.CasterId);
+                        (_module ?? _ordinary)?.DisplacementForecastActor(effect) ?? effect.CasterId,
+                        skipKnockback: KnockbackPrevented);
                 }
         }
         if (_module != null && Player is { IsDead: false }) _module.Apply(this);
@@ -306,12 +317,50 @@ public sealed class EncounterContext
 
     private EncounterPlanningSnapshot WithDisplacements(EncounterPlanningSnapshot snapshot)
     {
+        if (KnockbackPrevented && snapshot.Knockbacks.Length != 0)
+            snapshot = snapshot with { Knockbacks = FilterPreventedKnockbacks(snapshot.Knockbacks) };
         var motion = Displacements.Capture(snapshot, Frame.PendingDisplacements);
+        var current = motion.Current;
         var hints = snapshot.Hints;
-        // A pending local effect is positive evidence even without a matching animation clock.
-        if (Frame.PendingDisplacements.Length != 0 && motion.Current == null)
-            hints = (hints ?? EncounterHintState.Empty) with { AwaitingDisplacement = true };
-        return snapshot with { Hints = hints, Knockbacks = motion.Forecasts, Displacement = motion.Current };
+        // A pending local effect is positive evidence even without a matching animation clock,
+        // but ignore prevented knockbacks and always enforce a hard 1s failsafe so a stale
+        // IncomingEffects entry (e.g. knockback prevented/immune) can never deadlock movement.
+        if (current == null && TryFindRelevantPendingDisplacement(Frame.PendingDisplacements, KnockbackPrevented, out var pendingKey))
+        {
+            if (pendingKey != _awaitingDisplacementKey || _awaitingDisplacementSinceUtc == default)
+            {
+                _awaitingDisplacementKey = pendingKey;
+                _awaitingDisplacementSinceUtc = Frame.Now;
+            }
+            if (Frame.Now - _awaitingDisplacementSinceUtc <= MaxAwaitingDisplacementDuration)
+                hints = (hints ?? EncounterHintState.Empty) with { AwaitingDisplacement = true };
+        }
+        else
+        {
+            _awaitingDisplacementKey = default;
+            _awaitingDisplacementSinceUtc = default;
+        }
+        return snapshot with { Hints = hints, Knockbacks = motion.Forecasts, Displacement = current };
+    }
+
+    internal static KnockbackPrediction[] FilterPreventedKnockbacks(KnockbackPrediction[] knockbacks) =>
+        Array.FindAll(knockbacks,
+            static k => k.PullSpeed > 0 || k.Source.Kind == DisplacementKind.TowardsOrigin);
+
+    internal static bool TryFindRelevantPendingDisplacement(
+        ReadOnlySpan<MechanicPendingDisplacement> pending,
+        bool knockbackPrevented,
+        out (uint Sequence, uint ActionId, ulong SourceId) key)
+    {
+        foreach (ref readonly var item in pending)
+        {
+            if (knockbackPrevented && !item.IsPull)
+                continue;
+            key = (item.GlobalSequence, item.ActionId, item.SourceId);
+            return true;
+        }
+        key = default;
+        return false;
     }
 }
 

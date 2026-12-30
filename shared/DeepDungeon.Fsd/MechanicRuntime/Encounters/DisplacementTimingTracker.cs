@@ -43,7 +43,7 @@ public sealed class DisplacementTimingTracker
         foreach (var signal in events)
         {
             if (signal is not ActionResolution effect || effect.CasterId != caster || !effect.Displaces(player) ||
-                !pending.Contains(new MechanicPendingDisplacement(effect.GlobalSequence, effect.ActionId, caster))) continue;
+                !ContainsPending(pending, effect.GlobalSequence, effect.ActionId, caster)) continue;
             if (action == effect.ActionId && sequence == effect.GlobalSequence) continue;
             if (action != 0) return false;
             action = effect.ActionId;
@@ -52,12 +52,16 @@ public sealed class DisplacementTimingTracker
         return action != 0;
     }
 
-    private static bool IsPending(Receipt receipt, ReadOnlySpan<MechanicPendingDisplacement> pending)
+    private static bool ContainsPending(ReadOnlySpan<MechanicPendingDisplacement> pending, uint sequence, uint actionId, ulong sourceId)
     {
-        var key = new MechanicPendingDisplacement(receipt.Sequence,
-            receipt.Prediction.Source.ActionID, receipt.Prediction.Source.ActorID);
-        return pending.Contains(key);
+        foreach (ref readonly var item in pending)
+            if (item.GlobalSequence == sequence && item.ActionId == actionId && item.SourceId == sourceId)
+                return true;
+        return false;
     }
+
+    private static bool IsPending(Receipt receipt, ReadOnlySpan<MechanicPendingDisplacement> pending) =>
+        ContainsPending(pending, receipt.Sequence, receipt.Prediction.Source.ActionID, receipt.Prediction.Source.ActorID);
 
     internal void ObserveFrame(EncounterWorldFrame frame, bool reset)
     {
@@ -76,7 +80,7 @@ public sealed class DisplacementTimingTracker
     }
 
     internal void ObserveEffect(ActionResolution packet, EncounterActor caster, Vector2 playerPosition,
-        ulong forecastActor)
+        ulong forecastActor, bool skipKnockback = false)
     {
         // A tether can identify the origin before the actual effect caster
         // is known. The receipt and animation clock always use the packet.
@@ -102,6 +106,7 @@ public sealed class DisplacementTimingTracker
                 }
                 else if ((byte)raw == 31)
                 {
+                    if (skipKnockback) continue;
                     var row = MechanicRuntimeEnvironment.GameData.GetExcelSheet<Lumina.Excel.Sheets.Knockback>()?.GetRowOrDefault(rowId)
                         ?? throw new System.IO.InvalidDataException($"Missing Knockback row {rowId} for action {packet.ActionId}.");
                     if (row is not { Speed: > 0 } data) continue;

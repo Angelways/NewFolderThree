@@ -210,7 +210,8 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
                 runTelemetryObserver: runTelemetryObserver,
                 tryAuthorizeFsdStart: _accessGate.TryAuthorizeFsdStart,
                 fsdStartDenialNoticeProvider: () => _accessGate.FsdStartDenialNotice,
-                movementSpeedProvider: _potdSpeed.GetNavigationMovementSpeed);
+                movementSpeedProvider: _potdSpeed.GetNavigationMovementSpeed,
+                knockbackPreventedProvider: () => _movement.IsKnockbackPrevented);
             _application = application;
 
             combatRecovery = new CombatRecovery(clientState, conditions, objectTable, targets, gameData, interop);
