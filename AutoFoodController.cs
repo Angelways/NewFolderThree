@@ -260,6 +260,23 @@ internal sealed unsafe class AutoFoodController : IDisposable
         });
     }
 
+    public string GetCompactSummary()
+    {
+        if (!_configuration.AutoFoodEnabled)
+            return "未啟用";
+        uint selectedId = _configuration.AutoFoodItemId;
+        if (selectedId == 0)
+            return "未選擇食物";
+        bool selectedHq = _configuration.AutoFoodItemIsHq;
+        string name = FormatFoodLabel(selectedId, selectedHq);
+        if (WellFedRemainingSeconds > 0.5f)
+            return $"{name} · {FormatDuration(WellFedRemainingSeconds)}";
+        int count = GetBagItemCount(selectedId, selectedHq);
+        if (count == 0 && selectedHq && _configuration.AutoFoodFallbackToNq)
+            count = GetBagItemCount(selectedId, isHq: false);
+        return count > 0 ? $"{name} · x{count}" : $"{name} · 已耗盡";
+    }
+
     public void Draw()
     {
         long now = Environment.TickCount64;
@@ -267,7 +284,7 @@ internal sealed unsafe class AutoFoodController : IDisposable
             RefreshInventoryFoods();
 
         bool enabled = _configuration.AutoFoodEnabled;
-        if (ImGui.Checkbox("自動使用食物（剩餘 < 5 分鐘時自動補吃）", ref enabled))
+        if (ImGui.Checkbox("自動使用食物（剩餘 < 5 分鐘自動補吃）", ref enabled))
         {
             _configuration.AutoFoodEnabled = enabled;
             // Auto-pick the top food in inventory if none was selected yet.
@@ -292,7 +309,7 @@ internal sealed unsafe class AutoFoodController : IDisposable
             preview = $"{FormatFoodLabel(selectedId, selectedHq)} (x{bagCount})";
         }
 
-        ImGui.SetNextItemWidth(280f);
+        ImGui.SetNextItemWidth(MathF.Max(120f, ImGui.GetContentRegionAvail().X - 134f));
         if (ImGui.BeginCombo("背包食物##autoFoodCombo", preview))
         {
             if (ImGui.Selectable("（不選擇）##autoFoodNone", selectedId == 0))
@@ -324,7 +341,6 @@ internal sealed unsafe class AutoFoodController : IDisposable
         bool onlyDdOrFsd = _configuration.AutoFoodOnlyInDeepDungeonOrFsd;
         bool fallbackNq = _configuration.AutoFoodFallbackToNq;
         bool optChanged = ImGui.Checkbox("僅在深宮內或 FSD 運行時自動補食物##autoFoodScope", ref onlyDdOrFsd);
-        ImGui.SameLine();
         optChanged |= ImGui.Checkbox("HQ 耗盡時回退同款 NQ##autoFoodFallbackNq", ref fallbackNq);
         if (optChanged)
         {
@@ -333,7 +349,9 @@ internal sealed unsafe class AutoFoodController : IDisposable
             _configuration.SavePluginConfig();
         }
 
-        ImGui.TextDisabled($"食物狀態：{Status} | 累計進食：{TotalEaten} 次（上次：{LastEatenSummary}）");
+        ImGui.PushStyleColor(ImGuiCol.Text, new System.Numerics.Vector4(0.71f, 0.62f, 0.45f, 1f));
+        ImGui.TextWrapped($"食物狀態：{Status} | 累計進食：{TotalEaten} 次（上次：{LastEatenSummary}）");
+        ImGui.PopStyleColor();
     }
 
     private int GetBagItemCount(uint itemId, bool isHq)

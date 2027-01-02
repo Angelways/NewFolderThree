@@ -178,16 +178,37 @@ public static class PreparedSavePolicy
 
 public static class SaveSlotReplacementPolicy
 {
-    public static SaveSlotSnapshot? FindCandidate(IReadOnlyList<SaveSlotSnapshot> slots, int selectedSlot = 1)
+    public static SaveSlotSnapshot? FindCandidate(IReadOnlyList<SaveSlotSnapshot> slots, int selectedSlot = 1) =>
+        FindCandidate(slots, selectedSlot, null);
+
+    public static SaveSlotSnapshot? FindCandidate(
+        IReadOnlyList<SaveSlotSnapshot> slots,
+        int selectedSlot,
+        Func<SaveSlotSnapshot, bool>? isProtected)
     {
         if (selectedSlot is not (0 or 1) || slots.Count != 2 || slots[0].Index != 0 || slots[1].Index != 1 ||
-            slots[0].Empty || slots[1].Empty || string.IsNullOrEmpty(slots[selectedSlot].RowFingerprint))
+            slots[0].Empty || slots[1].Empty)
             return null;
-        return slots[selectedSlot];
+        var preferred = slots[selectedSlot];
+        if (!string.IsNullOrEmpty(preferred.RowFingerprint) && isProtected?.Invoke(preferred) != true)
+            return preferred;
+        if (isProtected == null)
+            return null;
+        var fallback = slots[1 - selectedSlot];
+        if (!string.IsNullOrEmpty(fallback.RowFingerprint) && !isProtected(fallback))
+            return fallback;
+        return null;
     }
 
     public static bool IsStillEligible(IReadOnlyList<SaveSlotSnapshot> slots, SaveSlotSnapshot expected) =>
-        FindCandidate(slots, expected.Index) is { } current &&
+        IsStillEligible(slots, expected, null);
+
+    public static bool IsStillEligible(
+        IReadOnlyList<SaveSlotSnapshot> slots,
+        SaveSlotSnapshot expected,
+        Func<SaveSlotSnapshot, bool>? isProtected) =>
+        FindCandidate(slots, expected.Index, isProtected) is { } current &&
+        current.Index == expected.Index &&
         current.StartFloor == expected.StartFloor && current.Progress == expected.Progress &&
         current.Identity == expected.Identity && current.RowFingerprint == expected.RowFingerprint;
 }

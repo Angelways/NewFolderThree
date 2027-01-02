@@ -35,6 +35,7 @@
   <ItemGroup>
     <Compile Remove="Fsd/Map/LiveTerrainCapture.cs" Condition="'$(FsdLiveTerrain)' != 'true'" />
     <EmbeddedResource Include="Resources/FloorMaps/*.map.gz" LogicalName="Fsd.FloorMaps.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Resources/BuiltinDeepDungeonMarkers.json.gz" LogicalName="Fsd.BuiltinDeepDungeonMarkers.json.gz" />
   </ItemGroup>
   <ItemGroup>
     <Reference Include="Dalamud"><HintPath>$(DalamudLibPath)Dalamud.dll</HintPath><Private>False</Private></Reference>

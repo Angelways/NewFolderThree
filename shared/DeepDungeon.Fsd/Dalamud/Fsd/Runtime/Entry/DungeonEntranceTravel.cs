@@ -94,12 +94,13 @@ internal sealed class DungeonEntranceTravel(DungeonData dungeon, RunContext cont
         bool entranceNpcReady = entranceNpc is { IsTargetable: true } && (strictEntranceProximity
             ? EurekaOrthosTravelPolicy.IsWithinStrictNpcDistance(Vector3.Distance(player.Position, entranceNpc.Position))
             : NpcInteractionGuard.InteractionRange.HasArrived(player.Position, entranceNpc.Position));
-        bool atEntrance = entranceNpcReady;
+        bool entranceDialogOpen = inEntranceZone && HasMatchingEntranceAddonOpen(dungeon.DutyDungeonId);
+        bool atEntrance = entranceNpcReady || entranceDialogOpen;
         if (atEntrance && !mounted && !condition.IsCasting && !condition[ConditionFlag.Mounting])
         {
             _navigation.Cancel();
             ReleaseDirectWalk();
-            Service.Log.Info($"[DungeonTravel] Arrived: dungeon={dungeon.DungeonId}, territory={dungeon.TerritoryIdOutside}, position={player.Position}");
+            Service.Log.Info($"[DungeonTravel] Arrived: dungeon={dungeon.DungeonId}, territory={Service.ClientState.TerritoryType}, position={player.Position}, dialogOpen={entranceDialogOpen}");
             return true;
         }
 
@@ -478,6 +479,19 @@ internal sealed class DungeonEntranceTravel(DungeonData dungeon, RunContext cont
             return false;
         }
         return Fail($"尚未解鎖入口以太之光 {dungeon.AetheryteId}。");
+    }
+
+    private static unsafe bool HasMatchingEntranceAddonOpen(uint dutyDungeonId)
+    {
+        if (DeepDungeonUi.TryGetVisibleAddon("DeepDungeonSaveData", out var save) &&
+            save != null && save->IsAddonAndNodesReady() &&
+            EntryUiReader.IntAt(save, 11) == dutyDungeonId)
+            return true;
+        if (DeepDungeonUi.TryGetVisibleAddon("DeepDungeonMenu", out var menu) &&
+            menu != null && menu->IsAddonAndNodesReady() &&
+            EntryUiReader.IntAt(menu, 3) == dutyDungeonId)
+            return true;
+        return false;
     }
 
     private static bool CanTravel()

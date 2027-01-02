@@ -40,9 +40,12 @@ namespace DeepDungeon.Fsd.Dalamud
                 return false;
             }
 
+            bool scenarioFinalized = detailedMapScenarioKey != null &&
+                DetailedMapScenarioCatalog.TryGetByKey(detailedMapScenarioKey, out var scenarioDef) &&
+                scenarioDef.IsFinalized;
             bool effectiveUseDetailedMap =
-                (useDetailedMap ?? _configuration.UseDetailedMap) &&
-                (_detailedMapHostOptions.IsDetailedMapAllowed?.Invoke() ?? true);
+                (useDetailedMap ?? (scenarioFinalized || _configuration.UseDetailedMap)) &&
+                (scenarioFinalized || (_detailedMapHostOptions.IsDetailedMapAllowed?.Invoke() ?? true));
             if (!_detailedMapCatalogManager.TryAcquireRunSnapshot(
                     effectiveUseDetailedMap,
                     detailedMapScenarioKey,

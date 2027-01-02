@@ -436,6 +436,13 @@ internal sealed partial class DetailedMapCatalogManager : IDisposable
                 _currentCatalog,
                 _currentHoardYield))
             return true;
+        if (DetailedMapScenarioCatalog.TryGetByKey(_loadedScenarioKey, out var scenario) &&
+            scenario.IsFinalized &&
+            !string.IsNullOrEmpty(scenario.FinalReleaseId) &&
+            string.Equals(_currentCatalog!.ReleaseId, scenario.FinalReleaseId, StringComparison.Ordinal))
+        {
+            return false;
+        }
         return !_lastSuccessfulCheckUtc.HasValue ||
                DateTime.UtcNow - _lastSuccessfulCheckUtc.Value >=
                SuccessfulCheckCooldown;

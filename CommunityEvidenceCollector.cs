@@ -127,7 +127,16 @@ internal sealed class CommunityEvidenceCollector : IFloorEvidenceObserver, IDisp
             return;
         }
 
-        if (evidence == null || !_observations.Writer.TryWrite(evidence))
+        if (evidence == null)
+            return;
+
+        if (DetailedMapScenarioCatalog.TryGetByKey(evidence.ScenarioKey, out var scenario) &&
+            scenario.IsFinalized)
+        {
+            return;
+        }
+
+        if (!_observations.Writer.TryWrite(evidence))
         {
             _log.Error(
                 "Detailed-map evidence could not be queued for floor {FloorInstanceId}.",

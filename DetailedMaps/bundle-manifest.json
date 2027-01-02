@@ -1,24 +1,24 @@
 {
-  "source": "user-local-official-download",
+  "source": "angelways-final-server-release",
   "bundles": [
     {
       "scenario": "pt-21-30",
-      "release": "2026-12-09.1",
+      "release": "final",
       "sha256": {
-        "installed.json": "7aa53c2d0cea74b9816c0391e65834ff4057661fe88d57e09f83a39b64ec630c",
-        "releases/2026-12-09.1-303f3361f85a/catalog.json": "303f3361f85a70a5961b08b0779e8edd1ebcc6e1df9f3acd6055b4c9771ad4de",
-        "releases/2026-12-09.1-303f3361f85a/catalog.sig.json": "1eb7e34326862b596ba95dfeb99c8885736f1a9edbd3eb397389bc7ec027a0cd",
-        "releases/2026-12-09.1-303f3361f85a/hoard-yield-catalog.json": "dcd7a4a6d14d15cff6e822268f745d51cd8463aefe571cac41d7ec0e19e44ef7"
+        "installed.json": "8a19dea101b0f738d5d2035eb64d3800e39a449b61711e8e853a26358bed0037",
+        "releases/final-bd39276b2896/catalog.json": "bd39276b28967ac382f0bc2630f40d93e830824e9d5ea1099e10cc6dbbfc6827",
+        "releases/final-bd39276b2896/catalog.sig.json": "1c53c36991dbf06e87159629e939a2304b1ad4586175697adf58e1f5eb847c28",
+        "releases/final-bd39276b2896/hoard-yield-catalog.json": "d8e201735f5bfc813787e94ec37f65711e74b220cfaa982e4b1c579ec33d60b4"
       }
     },
     {
       "scenario": "pt-31-40",
-      "release": "2026-12-09.1",
+      "release": "final",
       "sha256": {
-        "installed.json": "8a3b2b85c3ccbbea3db3507ba0f923e7e584282816c20d013d4cf319c20a6883",
-        "releases/2026-12-09.1-d8c1126f10cd/catalog.json": "d8c1126f10cd82427534d0bd6bf09dbb14dfe17a3f6462842f717a819f445608",
-        "releases/2026-12-09.1-d8c1126f10cd/catalog.sig.json": "08990fd28413e731b6e89b6ba70c64b521b3e3c9ab9a681e63faf825615a58e8",
-        "releases/2026-12-09.1-d8c1126f10cd/hoard-yield-catalog.json": "b1876bf519f74df8dbf79348afa37bbff7111e5f16317300a2a2f2023c13ff61"
+        "installed.json": "42f4cb2e9f9564347db3d6a5785ef50c47fa5b9062d00728bc6b731fd68f62b9",
+        "releases/final-cff820215588/catalog.json": "cff82021558807e05aaf7b6025b69424d206f4fbc4b3f336d774940b81df9e8a",
+        "releases/final-cff820215588/catalog.sig.json": "8a08c8e2b0c0e893d10d9b409469fe1a85b8675e6b5d185abe4b4a053d4d6395",
+        "releases/final-cff820215588/hoard-yield-catalog.json": "b1d1862d39185a370938b29380aa715f8f015c093a2c0b2c218b91c72d0424a9"
       }
     }
   ]

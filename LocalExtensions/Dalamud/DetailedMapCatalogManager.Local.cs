@@ -65,14 +65,37 @@ internal sealed partial class DetailedMapCatalogManager
 
     internal static bool PreferBundled(string bundled, string installed, bool installedComplete)
     {
-        static bool Parse(string release, out DateOnly day, out int revision)
+        static bool ParseFinal(string release, out int revision)
+        {
+            revision = 0;
+            if (string.Equals(release, DetailedMapCatalogContract.FinalReleaseId, StringComparison.Ordinal))
+                return true;
+            if (release.StartsWith(DetailedMapCatalogContract.FinalReleaseId + ".", StringComparison.Ordinal) &&
+                int.TryParse(release[(DetailedMapCatalogContract.FinalReleaseId.Length + 1)..],
+                    NumberStyles.None, CultureInfo.InvariantCulture, out int seq) && seq > 0)
+            {
+                revision = seq;
+                return true;
+            }
+            return false;
+        }
+
+        static bool ParseDate(string release, out DateOnly day, out int revision)
         {
             day = default; revision = 0;
             int dot = release.LastIndexOf('.');
             return dot > 0 && DateOnly.TryParseExact(release[..dot], "yyyy-MM-dd", CultureInfo.InvariantCulture,
                 DateTimeStyles.None, out day) && int.TryParse(release[(dot + 1)..], out revision) && revision >= 0;
         }
-        if (!Parse(bundled, out var bd, out var br) || !Parse(installed, out var id, out var ir)) return false;
+
+        bool bundledFinal = ParseFinal(bundled, out int bfr);
+        bool installedFinal = ParseFinal(installed, out int ifr);
+        if (bundledFinal && !installedFinal) return true;
+        if (!bundledFinal && installedFinal) return false;
+        if (bundledFinal && installedFinal)
+            return bfr > ifr || bfr == ifr && !installedComplete;
+
+        if (!ParseDate(bundled, out var bd, out var br) || !ParseDate(installed, out var id, out var ir)) return false;
         int compare = bd.CompareTo(id);
         return compare > 0 || compare == 0 && (br > ir || br == ir && !installedComplete);
     }

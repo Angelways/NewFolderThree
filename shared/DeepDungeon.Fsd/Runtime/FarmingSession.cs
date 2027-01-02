@@ -16,6 +16,7 @@ internal sealed partial class FarmingSession(FarmingPlan plan, int ownedSlot = -
     public int? SourceSlot => OwnedSlot >= 0 ? OwnedSlot : continuationSlot;
     public int Failures { get; private set; }
     internal bool SecondSave { get; set; }
+    internal int? FirstPreservedSlot { get; private set; }
     internal int? PendingSecondSlot { get; private set; }
     internal int? RequiredEmptySlot { get; private set; }
 
@@ -24,6 +25,7 @@ internal sealed partial class FarmingSession(FarmingPlan plan, int ownedSlot = -
         if (first is < 0 or > 1 || SecondSave || !TaskContinuationPolicy.Dual(Plan))
             throw new InvalidOperationException("無法確認第一個存檔。");
         SecondSave = true;
+        FirstPreservedSlot = first;
         PendingSecondSlot = 1 - first;
         OwnedSlot = -1;
         Source = new(maxFloor: Plan.MaxFloor);
@@ -98,6 +100,7 @@ internal sealed partial class FarmingSession(FarmingPlan plan, int ownedSlot = -
     public bool BindCreatedSave(int slot)
     {
         OwnedSlot = slot;
+        if (slot >= 0) RequiredEmptySlot = null;
         return slot >= 0;
     }
 

@@ -8,14 +8,12 @@ namespace DeepDungeon.Fsd.Dalamud.Runtime.Navigation
 	public sealed class NavigatorVNavAdapter : INavigator, IDisposable
 	{
 		private bool _cancelPending;
-        private global::Dalamud.Plugin.Ipc.ICallGateSubscriber<float, object>? _tolerance;
 
 		public bool PathfindAndMoveTo(Vector3 dest, bool alignCamera)
 		{
 			try
 			{
-				_tolerance ??= Service.PluginInterface.GetIpcSubscriber<float, object>("vnavmesh.Path.SetTolerance");
-                if (_tolerance.HasAction) _tolerance.InvokeAction(NavigationRange.MovementTolerance);
+                Gameplay.Dalamud.World.VNav.Path.SetTolerance(NavigationRange.MovementTolerance);
                 bool started = Gameplay.Dalamud.World.VNav.SimpleMove.PathfindAndMoveTo(dest, alignCamera);
 				_cancelPending |= started;
 				return started;

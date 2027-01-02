@@ -21,106 +21,227 @@ internal partial class FsdEngine
     private (ulong Character, FsdFarmingRequest Request)? _pendingFarmingStart;
     private long? _saveConfirmationHoldStartedAt;
     private int _saveConfirmationHoldFrame;
-    private static readonly string[] FarmingModeLabels =
-        ["挖寶藏", "強化／聚魔柄", "寶藏發現成就", "死靈術士（成就）", "普通登頂", "自由探索"];
-    private static readonly string[] ProgressionModeLabels = ["死靈術士（成就）", "普通登頂", "強化／聚魔柄", "自由探索"];
-    private static readonly string[] OrthosModeLabels = [.. ProgressionModeLabels, "挖寶藏"];
+    private static readonly (uint Id, string Name, string ShortName)[] OrderedFarmingDungeons =
+    [
+        (1u, "死者宮殿", "死宮"),
+        (2u, "天之御柱", "天宮"),
+        (3u, "正統優雷卡", "正統"),
+        (4u, "朝聖交錯路", "朝聖"),
+    ];
     private static readonly string[] HoardFloorsetLabels = ["21–30 層", "31–40 層"];
-    private static readonly string[] FarmingDungeonLabels = ["朝聖交錯路", "死者宮殿", "天之御柱", "正統優雷卡"];
     private static readonly string[] FullSaveDeletionSlotLabels = ["第 1 槽", "第 2 槽"];
+
+    private static string GetSoloAchievementLabel(uint dungeonId) => dungeonId switch
+    {
+        1u => "死靈術士（成就）",
+        2u => "孤膽英雄（成就）",
+        3u => "永恆之王（成就）",
+        _  => "光耀之人（成就）",
+    };
+
+    private static string GetDungeonDisplayName(uint dungeonId) => dungeonId switch
+    {
+        1u => "死者宮殿",
+        2u => "天之御柱",
+        3u => "正統優雷卡",
+        _  => "朝聖交錯路",
+    };
+
+    private sealed record ModeChoice(string Label, FarmingMode Mode, bool Relic, bool Free);
+
+    private static ModeChoice[] GetModeChoicesForDungeon(uint dungeonId) => dungeonId switch
+    {
+        1u or 2u =>
+        [
+            new(GetSoloAchievementLabel(dungeonId), FarmingMode.DeepProgression, false, false),
+            new("普通登頂", FarmingMode.NormalSummit, false, false),
+            new("強化／聚魔柄", FarmingMode.Hoard, true, false),
+            new("自由探索", FarmingMode.DeepProgression, false, true),
+        ],
+        3u =>
+        [
+            new(GetSoloAchievementLabel(3u), FarmingMode.DeepProgression, false, false),
+            new("普通登頂", FarmingMode.NormalSummit, false, false),
+            new("挖寶藏", FarmingMode.Hoard, false, false),
+            new("強化／聚魔柄", FarmingMode.Hoard, true, false),
+            new("自由探索", FarmingMode.DeepProgression, false, true),
+        ],
+        _ =>
+        [
+            new(GetSoloAchievementLabel(4u), FarmingMode.DeepProgression, false, false),
+            new("普通登頂", FarmingMode.NormalSummit, false, false),
+            new("挖寶藏", FarmingMode.Hoard, false, false),
+            new("強化／聚魔柄", FarmingMode.Hoard, true, false),
+            new("寶藏發現成就", FarmingMode.HoardDiscovery, false, false),
+            new("自由探索", FarmingMode.DeepProgression, false, true),
+        ],
+    };
+
+    private int GetSelectedModeChoiceIndex(FarmingSettings settings, ModeChoice[] choices)
+    {
+        var baseMode = settings.GetMode(settings.DungeonId);
+        for (int i = 0; i < choices.Length; i++)
+        {
+            var c = choices[i];
+            if (settings.FreeExploration)
+            {
+                if (c.Free) return i;
+            }
+            else if (settings.RelicMaterial || (settings.DungeonId == 4u && baseMode == FarmingMode.Aetherpool))
+            {
+                if (c.Relic) return i;
+            }
+            else if (!c.Free && !c.Relic)
+            {
+                if (settings.DungeonId == 3u && IsOrthosHoard && c.Mode == FarmingMode.Hoard) return i;
+                if (c.Mode == baseMode) return i;
+            }
+        }
+        return 0;
+    }
+
+    public (string DungeonName, string ModeName) GetSelectedDungeonSummary()
+    {
+        var settings = _configuration.Farming;
+        uint id = settings.DungeonId is 1u or 2u or 3u ? settings.DungeonId : 4u;
+        var choices = GetModeChoicesForDungeon(id);
+        int idx = GetSelectedModeChoiceIndex(settings, choices);
+        return (GetDungeonDisplayName(id), choices[idx].Label);
+    }
 
     private bool IsOrthosHoard => _configuration.Farming is
         { DungeonId: 3, OrthosHoard: true, FreeExploration: false, RelicMaterial: false };
 
+    private bool IsPtHoardDiscovery => _configuration.Farming is
+        { DungeonId: 4, FreeExploration: false, RelicMaterial: false, Mode: FarmingMode.HoardDiscovery };
+
     private bool IsFixedFloorsetHoard => (IsOrthosHoard || _configuration.Farming.DungeonId == 4) &&
         !_configuration.Farming.FreeExploration &&
         (IsOrthosHoard || _configuration.Farming.RelicMaterial ||
+         IsPtHoardDiscovery ||
          _fsfScenarioIndex is 0 or 1 && _configuration.Farming.Mode == FarmingMode.Hoard) &&
-        _configuration.Farming.GetPreferences(_configuration, FarmingMode.Hoard).BandedEnabled == true;
+        _configuration.Farming.GetPreferences(_configuration,
+            IsPtHoardDiscovery ? FarmingMode.HoardDiscovery : FarmingMode.Hoard).BandedEnabled == true;
 
     private string? GetSelectedDetailedMapScenarioKey() =>
         IsFixedFloorsetHoard
             ? IsOrthosHoard ? DetailedMapScenarioCatalog.EurekaOrthos21To30.Key
-                : DetailedMapCatalogManager.GetScenarioKey(_configuration.Farming.RelicMaterial ? 0 : _fsfScenarioIndex)
+                : DetailedMapCatalogManager.GetScenarioKey(
+                    (_configuration.Farming.RelicMaterial || IsPtHoardDiscovery) ? 0 : _fsfScenarioIndex)
             : null;
 
     private void DrawFarmingSelection(bool running)
     {
         var settings = _configuration.Farming;
-        int dungeon = settings.DungeonId switch
-        {
-            1 => 1,
-            2 => 2,
-            3 => 3,
-            _ => 0
-        };
+        uint currentDungeonId = settings.DungeonId is 1u or 2u or 3u ? settings.DungeonId : 4u;
+
+        // V3 2x2 Pixel Dungeon Grid (strict order: 死者宮殿 → 天之御柱 → 正統優雷卡 → 朝聖交錯路)
         ImGui.BeginDisabled(running);
-        ImGui.SetNextItemWidth(260);
-        if (ImGui.Combo("地宮##fsdDungeon", ref dungeon, FarmingDungeonLabels, FarmingDungeonLabels.Length))
+        float availW = MathF.Max(220f, ImGui.GetContentRegionAvail().X);
+        float tileGap = 6f;
+        float tileW = MathF.Floor((availW - tileGap) * 0.5f);
+        float tileH = MathF.Round(ImGui.GetFrameHeight() + 6f);
+        var dl = ImGui.GetWindowDrawList();
+
+        for (int i = 0; i < OrderedFarmingDungeons.Length; i++)
         {
-            settings.DungeonId = dungeon switch
+            if (i % 2 == 1) ImGui.SameLine(0f, tileGap);
+            var (dungeonId, name, _) = OrderedFarmingDungeons[i];
+            bool selected = currentDungeonId == dungeonId;
+            var pos = ImGui.GetCursorScreenPos();
+            var min = new Vector2(MathF.Round(pos.X), MathF.Round(pos.Y));
+            var max = min + new Vector2(tileW, tileH);
+
+            bool clicked = ImGui.InvisibleButton($"##fsdDungeonTile_{dungeonId}", new Vector2(tileW, tileH));
+            bool hovered = ImGui.IsItemHovered();
+
+            uint bg = ImGui.ColorConvertFloat4ToU32(selected
+                ? new Vector4(0.29f, 0.22f, 0.12f, 1f)
+                : (hovered ? new Vector4(0.16f, 0.13f, 0.09f, 1f) : new Vector4(0.10f, 0.08f, 0.05f, 1f)));
+            uint border = ImGui.ColorConvertFloat4ToU32(selected
+                ? new Vector4(0.91f, 0.72f, 0.32f, 1f)
+                : new Vector4(0.27f, 0.22f, 0.14f, 1f));
+            uint textCol = ImGui.ColorConvertFloat4ToU32(selected
+                ? new Vector4(1.00f, 0.95f, 0.54f, 1f)
+                : (hovered ? new Vector4(0.96f, 0.90f, 0.76f, 1f) : new Vector4(0.75f, 0.66f, 0.51f, 1f)));
+
+            dl.AddRectFilled(min, max, bg);
+            dl.AddRect(min, max, border, 0f, ImDrawFlags.None, 2f);
+            string displayLabel = selected ? $"▶ {name}" : name;
+            var textSz = ImGui.CalcTextSize(displayLabel);
+            dl.AddText(new Vector2(MathF.Round(min.X + 10f), MathF.Round(min.Y + (tileH - textSz.Y) * 0.5f)), textCol, displayLabel);
+
+            if (clicked && !selected)
             {
-                1 => 1u,
-                2 => 2u,
-                3 => 3u,
-                _ => 4u
-            };
-            if (settings.DungeonId != 4)
-            {
-                _fsfScenarioIndex = 1;
-                _configuration.NecromancerFsdScenarioIndex = 1;
+                settings.DungeonId = dungeonId;
+                if (settings.DungeonId != 4u)
+                {
+                    _fsfScenarioIndex = 1;
+                    _configuration.NecromancerFsdScenarioIndex = 1;
+                }
+                _configuration.Save();
+                _farmingError = null;
+                currentDungeonId = dungeonId;
             }
-            _configuration.Save();
-            _farmingError = null;
         }
         ImGui.EndDisabled();
 
-        bool pt = settings.DungeonId == 4;
-        var baseMode = settings.GetMode(settings.DungeonId);
-        int mode;
-        if (pt)
-        {
-            mode = settings.FreeExploration ? 5
-                : settings.RelicMaterial || baseMode == FarmingMode.Aetherpool ? 1
-                : (int)baseMode;
-        }
-        else
-        {
-            mode = settings.FreeExploration ? 3
-                : settings.RelicMaterial ? 2
-                : IsOrthosHoard ? 4
-                : baseMode == FarmingMode.NormalSummit ? 1
-                : 0;
-        }
-        var modeLabels = pt ? FarmingModeLabels : settings.DungeonId == 3 ? OrthosModeLabels : ProgressionModeLabels;
+        // Dynamic Pixel Mode Buttons (Solo Achievement & Normal Summit first for all 4 dungeons)
+        ImGui.Spacing();
+        var choices = GetModeChoicesForDungeon(currentDungeonId);
+        int selectedModeIdx = GetSelectedModeChoiceIndex(settings, choices);
+
         ImGui.BeginDisabled(running);
-        ImGui.SetNextItemWidth(260);
-        if (ImGui.Combo("模式##fsdMode", ref mode, modeLabels, modeLabels.Length))
+        float modeStartX = ImGui.GetCursorScreenPos().X;
+        float modeRightLimit = modeStartX + MathF.Max(220f, ImGui.GetContentRegionAvail().X);
+        float modeBtnH = MathF.Round(ImGui.GetFrameHeight() + 2f);
+        for (int i = 0; i < choices.Length; i++)
         {
-            if (pt)
+            var choice = choices[i];
+            var textSz = ImGui.CalcTextSize(choice.Label);
+            float btnW = MathF.Round(textSz.X + 18f);
+            if (i > 0)
             {
-                settings.FreeExploration = mode == 5;
-                settings.RelicMaterial = mode == 1;
-                settings.SetMode(4, mode switch
-                {
-                    0 => FarmingMode.Hoard,
-                    1 => FarmingMode.Hoard,
-                    2 => FarmingMode.HoardDiscovery,
-                    3 => FarmingMode.DeepProgression,
-                    4 => FarmingMode.NormalSummit,
-                    _ => FarmingMode.DeepProgression
-                });
+                float nextX = ImGui.GetItemRectMax().X + 6f;
+                if (nextX + btnW <= modeRightLimit)
+                    ImGui.SameLine(0f, 6f);
             }
-            else
+
+            var pos = ImGui.GetCursorScreenPos();
+            var min = new Vector2(MathF.Round(pos.X), MathF.Round(pos.Y));
+            var max = min + new Vector2(btnW, modeBtnH);
+            bool clicked = ImGui.InvisibleButton($"##fsdModeBtn_{currentDungeonId}_{i}", new Vector2(btnW, modeBtnH));
+            bool hovered = ImGui.IsItemHovered();
+            bool selected = selectedModeIdx == i;
+
+            uint bg = ImGui.ColorConvertFloat4ToU32(selected
+                ? new Vector4(0.16f, 0.35f, 0.26f, 1f)
+                : (hovered ? new Vector4(0.17f, 0.14f, 0.10f, 1f) : new Vector4(0.10f, 0.08f, 0.06f, 1f)));
+            uint border = ImGui.ColorConvertFloat4ToU32(selected
+                ? new Vector4(0.39f, 0.85f, 0.62f, 1f)
+                : new Vector4(0.27f, 0.22f, 0.14f, 1f));
+            uint fg = ImGui.ColorConvertFloat4ToU32(selected
+                ? new Vector4(0.91f, 1.00f, 0.95f, 1f)
+                : (hovered ? new Vector4(0.96f, 0.90f, 0.76f, 1f) : new Vector4(0.75f, 0.66f, 0.51f, 1f)));
+
+            dl.AddRectFilled(min, max, bg);
+            dl.AddRect(min, max, border, 0f, ImDrawFlags.None, 2f);
+            dl.AddText(
+                new Vector2(MathF.Round(min.X + (btnW - textSz.X) * 0.5f), MathF.Round(min.Y + (modeBtnH - textSz.Y) * 0.5f)),
+                fg,
+                choice.Label);
+
+            if (clicked && !selected)
             {
-                settings.FreeExploration = mode == 3;
-                settings.RelicMaterial = mode == 2;
-                settings.SetMode(settings.DungeonId, mode == 4 ? FarmingMode.Hoard : mode == 1 ? FarmingMode.NormalSummit : FarmingMode.DeepProgression);
+                settings.FreeExploration = choice.Free;
+                settings.RelicMaterial = choice.Relic;
+                settings.SetMode(currentDungeonId, choice.Mode);
+                _configuration.Save();
+                _farmingError = null;
             }
-            _configuration.Save();
-            _farmingError = null;
         }
         ImGui.EndDisabled();
+        ImGui.Spacing();
 
         if (settings.FreeExploration)
         {
@@ -142,7 +263,7 @@ internal partial class FsdEngine
         else if (effectiveMode == FarmingMode.Hoard)
         {
             int floor = _fsfScenarioIndex;
-            ImGui.SetNextItemWidth(180);
+            ImGui.SetNextItemWidth(160);
             if (ImGui.Combo("起始層段##fsdFloorset", ref floor, HoardFloorsetLabels, 2))
             {
                 _fsfScenarioIndex = floor;
@@ -163,8 +284,7 @@ internal partial class FsdEngine
             DrawExternalSaveSelection(running);
             var prefs = settings.GetPreferences(_configuration, effectiveMode);
             if (prefs.KeepSave && prefs.Cycles == 2 &&
-                (_currentInDeepDungeon || _useExternalSave && _externalSelected is { } first &&
-                    _externalSlots.Any(s => s.Index != first.Index && s.Empty)))
+                (_currentInDeepDungeon || _useExternalSave && _externalSelected.HasValue))
             {
                 ImGui.BeginDisabled(running);
                 DrawSecondSaveStart(settings.DungeonId, settings.DungeonId == 1 ? 200 : 100, prefs);
@@ -201,8 +321,6 @@ internal partial class FsdEngine
             settings.AutoDeleteSaveWhenFull = autoDeleteSave;
             _configuration.Save();
         }
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("新建存檔時，若兩槽皆有存檔，清理所選槽位後繼續。");
         ImGui.SameLine();
         ImGui.BeginDisabled(!autoDeleteSave);
         int deletionSlot = settings.FullSaveDeletionSlot is 0 ? 0 : 1;
@@ -213,6 +331,7 @@ internal partial class FsdEngine
             _configuration.Save();
         }
         ImGui.EndDisabled();
+        DrawHelpMarker("新建存檔時，若兩槽皆有存檔，優先清理所選槽位後繼續。啟用「保留存檔」時會自動避開已達目標層的保留存檔，絕不誤刪。");
         if (mode == FarmingMode.NormalSummit && !free)
         {
             bool restart = activePlan?.RestartSummitAfterFailure ?? settings.RestartSummitAfterFailure;
@@ -299,14 +418,6 @@ internal partial class FsdEngine
                 ImGui.TextDisabled(_ddHost.PreparedSaveDescription);
         }
         ImGui.Unindent();
-        string? error = _farmingError ?? (_ddHost is { FsdActive: false, LastStatusIsError: true }
-            ? _ddHost.LastStatus : null);
-        if (!string.IsNullOrEmpty(error))
-        {
-            ImGui.PushStyleColor(ImGuiCol.Text, new System.Numerics.Vector4(1f, 0.55f, 0.55f, 1f));
-            ImGui.TextWrapped(error);
-            ImGui.PopStyleColor();
-        }
     }
 
     private void DrawCycleOptions(FarmingPreferences preferences, FarmingMode mode)
@@ -314,24 +425,23 @@ internal partial class FsdEngine
         bool running = _ddHost?.FsdActive == true;
         bool keep = running ? _ddHost?.Context?.FarmingPlan?.KeepSave == true : preferences.KeepSave;
         ImGui.Text("結束 FSD...");
+        bool preparedOnly = !_configuration.Farming.RelicMaterial && !_configuration.Farming.FreeExploration &&
+            _configuration.Farming.DungeonId == 4 &&
+            _configuration.Farming.Mode is FarmingMode.Aetherpool or FarmingMode.HoardDiscovery;
         ImGui.BeginDisabled(running);
         if (ImGui.Checkbox("保留存檔##fsf_keep", ref keep))
         {
             preferences.KeepSave = keep;
             if (keep)
             {
-                preferences.Cycles = TaskContinuationPolicy.RetainedCycles(preferences.Cycles);
+                preferences.Cycles = preparedOnly ? 1 : 2;
                 preferences.Infinite = false;
             }
             _configuration.Save();
         }
         ImGui.EndDisabled();
-        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            ImGui.SetTooltip("到達目標後保留存檔；設定 2 次時將依序完成兩個存檔槽（雙存檔輪刷）。");
+        DrawHelpMarker("到達目標層後保留該存檔不刪除。\n循環次數為1：完成目前這槽並保留後停止。\n循環次數為2：第一槽達標保留後，自動切至另一槽（若已有未達標的舊檔會先清空），從設定的起始層重打至目標層保留，最終保留兩個目標存檔。\n已達標的保留存檔受保護，不會被「存檔已滿時自動清理」誤刪。");
         ImGui.SameLine();
-        bool preparedOnly = !_configuration.Farming.RelicMaterial && !_configuration.Farming.FreeExploration &&
-            _configuration.Farming.DungeonId == 4 &&
-            _configuration.Farming.Mode is FarmingMode.Aetherpool or FarmingMode.HoardDiscovery;
         ImGui.BeginDisabled(keep);
         bool infinite = _ddHost?.FsdActive == true ? _ddHost.Infinite : preferences.Infinite;
         int cycles = _ddHost?.FsdActive == true ? _ddHost.TargetLoops : preferences.Cycles;
@@ -344,12 +454,11 @@ internal partial class FsdEngine
         ImGui.SameLine();
         ImGui.EndDisabled();
         ImGui.BeginDisabled(infinite || keep && (running || preparedOnly));
-        ImGui.SetNextItemWidth(90);
+        ImGui.SetNextItemWidth(64);
         changed |= ImGui.InputInt("循環次數##fsf_loops", ref cycles);
         ImGui.EndDisabled();
         if (mode != FarmingMode.NormalSummit && !keep)
         {
-            ImGui.SameLine();
             bool retry = _ddHost?.ActiveFarming?.Session.Plan.ContinueOnFailure ?? preferences.ContinueOnFailure;
             if (ImGui.Checkbox("失敗後繼續##fsf_retry_fail", ref retry))
             {
@@ -370,8 +479,20 @@ internal partial class FsdEngine
             _configuration.Save();
             _ddHost?.SetCycleTargets(cycles, infinite);
         }
-        if (keep && !preparedOnly)
-            ImGui.TextWrapped("1 次保留目前存檔；2 次依序完成兩個存檔。另一檔已達標就結束，團滅且無法進入才刪除該檔重建。");
+    }
+
+    private static void DrawHelpMarker(string text)
+    {
+        ImGui.SameLine();
+        ImGui.TextDisabled("(?)");
+        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+        {
+            ImGui.BeginTooltip();
+            ImGui.PushTextWrapPos(ImGui.GetFontSize() * 30f);
+            ImGui.TextUnformatted(text);
+            ImGui.PopTextWrapPos();
+            ImGui.EndTooltip();
+        }
     }
 
     public FsdControlResult StartSelectedFarming(FsdStartRequest request)

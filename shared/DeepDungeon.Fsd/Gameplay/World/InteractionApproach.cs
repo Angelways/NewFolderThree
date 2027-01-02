@@ -44,14 +44,12 @@ public sealed class InteractionApproach : IDisposable
             // provide a valid interaction or a walkable final approach up a slope.
             const int sides = 12;
             var direction = MathF.Atan2(feet.Z - target.Z, feet.X - target.X);
-            var nearest = Service.PluginInterface.GetIpcSubscriber<Vector3, float, float, Vector3?>(
-                "vnavmesh.Query.Mesh.NearestPoint");
             for (int offset = 0; offset < sides; ++offset)
             {
                 int sector = (_side + offset) * 5 % sides;
                 float angle = direction + sector * MathF.Tau / sides;
                 var seed = target + new Vector3(MathF.Cos(angle), 0, MathF.Sin(angle)) * 3;
-                var ground = nearest.InvokeFunc(seed, 1.5f, 6);
+                var ground = VNav.Query.NearestPoint(seed, 1.5f, 6);
                 if (ground == null || Vector3.DistanceSquared(ground.Value, feet) < 1) continue;
                 _candidate = ground.Value;
                 break;

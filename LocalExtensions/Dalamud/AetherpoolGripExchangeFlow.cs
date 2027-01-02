@@ -170,7 +170,7 @@ internal sealed class AetherpoolGripExchangeFlow : IDisposable
             }
             else
             {
-                if (!Gameplay.Dalamud.World.VNav.NavmeshReady()) return Fail("本外前往 NPC 需要可用的 vnavmesh；請移到 NPC 附近後再啟動。");
+                if (!Gameplay.Dalamud.World.VNav.NavmeshReady()) return Fail("本外前往 NPC 需要可用的尋路插件（Navex／MappingTheRealm／vnavmesh）；請移到 NPC 附近後再啟動。");
                 var navigation = _navigation!.Navigate(npc.Position, player.Position, NpcInteractionGuard.InteractionRange);
                 if (navigation is NavigationState.Failed or NavigationState.StuckGiveUp) return Fail("前往兌換 NPC 的導航失敗。");
             }

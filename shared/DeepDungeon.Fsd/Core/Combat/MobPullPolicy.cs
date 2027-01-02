@@ -31,6 +31,25 @@ public readonly record struct OrthosPullPolicy(bool Enabled, bool Restricted, bo
 /// <summary>Deep-progression pull exclusions, keyed by language-independent BNpcName row IDs.</summary>
 public static class MobPullPolicy
 {
+    /// <summary>EO ~700k-HP roaming Dread Beasts (Meracydian Clone, Lamia Queen, Demi-Cochma).</summary>
+    public static bool IsOrthosDreadBeast(uint dungeonId, uint nameId) =>
+        dungeonId == 3 && nameId is 12322 or 12323 or 12324;
+
+    /// <summary>
+    /// Blocks hostile AoE skills whenever an unaggroed EO Dread Beast is within splash range + safety margin of the AoE origin.
+    /// </summary>
+    public static bool ShouldBlockHostileAoeNearDreadBeast(
+        uint dungeonId,
+        bool canTargetHostile,
+        byte castType,
+        byte effectiveRadius,
+        float surfaceDistanceToUnaggroedDreadBeast) =>
+        dungeonId == 3 &&
+        canTargetHostile &&
+        castType >= 2 &&
+        float.IsFinite(surfaceDistanceToUnaggroedDreadBeast) &&
+        surfaceDistanceToUnaggroedDreadBeast <= MathF.Max(5f, effectiveRadius) + 4.0f;
+
     public static bool CanInitiate(FarmingMode? mode, uint dungeonId, int floor, uint nameId)
     {
         // EO guide, red names (row 34's screenshot identifies Orthos Specter).

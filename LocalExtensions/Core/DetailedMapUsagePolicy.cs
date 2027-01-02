@@ -3,11 +3,23 @@ namespace DeepDungeon.Fsd.Core;
 /// <summary>Map identity includes the dungeon, not just a matching floor number.</summary>
 public static class DetailedMapUsagePolicy
 {
-    public static string? ScenarioKey(FarmingPlan plan) =>
-        plan.Mode == FarmingMode.Hoard && plan.BandedEnabled
-            ? DetailedMapScenarioCatalog.Definitions.FirstOrDefault(s =>
-                s.DungeonId == plan.DungeonId && s.FloorSetStart == plan.StartFloor)?.Key
-            : null;
+    public static string? ScenarioKey(FarmingPlan plan)
+    {
+        if (!plan.BandedEnabled)
+            return null;
+        if (plan.Mode == FarmingMode.Hoard)
+        {
+            return DetailedMapScenarioCatalog.Definitions.FirstOrDefault(s =>
+                s.DungeonId == plan.DungeonId && s.FloorSetStart == plan.StartFloor)?.Key;
+        }
+        if (plan.Mode == FarmingMode.HoardDiscovery && plan.DungeonId == 4)
+        {
+            return DetailedMapScenarioCatalog.Definitions.FirstOrDefault(s =>
+                s.DungeonId == 4 && s.FloorSetStart == plan.StartFloor)?.Key
+                ?? DetailedMapScenarioCatalog.PilgrimsTraverse21To30.Key;
+        }
+        return null;
+    }
 
     public static bool Applies(DetailedMapCatalog? catalog, uint dungeon, uint territory, byte floor) =>
         catalog != null && DetailedMapScenarioCatalog.TryGetByKey(catalog.ScenarioKey, out var scope) &&

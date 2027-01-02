@@ -1,226 +1,40 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Numerics;
 using System.Text.Json;
-using System.Text.Json.Serialization;
-using System.Linq;
-using System.Reflection;
 using DeepDungeon.Fsd.Core;
 
 namespace DeepDungeon.Fsd.Dalamud.Map
 {
+	/// <summary>
+	/// Provides built-in static Deep Dungeon trap and hoard candidate markers for all supported territories.
+	/// Completely self-contained without requiring the external Palantir plugin or Microsoft.Data.Sqlite.
+	/// </summary>
 	public static class PalantirData
 	{
-		private const string ImportReportFilePrefix = "DeepDungeonPalantirImport";
+		private const string EmbeddedResourceName = "Fsd.BuiltinDeepDungeonMarkers.json.gz";
 		private static readonly object _lock = new();
 
-		// in-memory markers loaded for this session (by territory)
+		private static bool _loaded;
 		private static readonly Dictionary<ushort, List<Marker>> _markersByTerritory = new();
-		private static readonly Dictionary<ushort, int> _validCountByTerritory = new();
 
-		// Last fetch status for UI
 		private static ushort _lastTerritory;
 		private static bool _lastFetchSucceeded;
 
-		private sealed class Marker
-		{
-			public string Type { get; } = "Trap";
-			public float X { get; }
-			public float Y { get; }
-			public float Z { get; }
-
-			public Marker(string type, float x, float y, float z)
-			{
-				Type = type;
-				X = x;
-				Y = y;
-				Z = z;
-			}
-		}
+		private readonly record struct Marker(byte Type, float X, float Y, float Z);
 
 		public static void OnEnterDeepDungeon()
 		{
 			lock (_lock)
 			{
+				EnsureLoaded_NoLock();
 				var terr = (ushort)Service.ClientState.TerritoryType;
 				_lastTerritory = terr;
-				_lastFetchSucceeded = false;
-
-				if (TryFetchFromPalantir_NoLock(terr, out var markers, out var importReport))
-				{
-					SaveImportReport_NoLock(importReport);
-					_markersByTerritory[terr] = markers;
-					_validCountByTerritory[terr] = importReport.ValidMarkerCount;
-					_lastFetchSucceeded = importReport.ValidMarkerCount > 0;
-					if (importReport.QuarantinedMarkerCount > 0)
-					{
-						Service.Log.Warning(
-							$"[PalantirData] Territory {terr}: imported {importReport.SourceMarkerCount} source markers; " +
-							$"{importReport.ValidMarkerCount} valid and {importReport.QuarantinedMarkerCount} explicitly quarantined. " +
-							$"See {ImportReportFilePrefix}-{terr}.json.");
-					}
-				}
+				_lastFetchSucceeded = _markersByTerritory.TryGetValue(terr, out var list) && list.Count > 0;
 			}
-		}
-
-		private static string GetPalantirDbPath()
-		{
-			// Palantir's config directory is a sibling of ours: both live under the
-			// same launcher's pluginConfigs, named after the plugin internal name.
-			var ownConfigDir = Service.PluginInterface.GetPluginConfigDirectory();
-			return Path.GetFullPath(
-				Path.Combine(ownConfigDir, "..", "Palantir", "palantir.db"));
-		}
-
-		private static bool TryFetchFromPalantir_NoLock(
-			ushort territoryId,
-			out List<Marker> markers,
-			out PalantirTerritoryImportReport importReport)
-		{
-			markers = new List<Marker>();
-			importReport = new PalantirTerritoryImportReport();
-			var dbPath = GetPalantirDbPath();
-			if (!File.Exists(dbPath))
-				return false;
-
-			// Use the copy already loaded by Palantir; the host does not add a SQLite dependency.
-			var sqliteAsm = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "Microsoft.Data.Sqlite");
-			if (sqliteAsm == null)
-			{
-				try { sqliteAsm = Assembly.Load("Microsoft.Data.Sqlite"); } catch { /* not available */ }
-			}
-			if (sqliteAsm == null)
-				return false;
-
-			var connType = sqliteAsm.GetType("Microsoft.Data.Sqlite.SqliteConnection")
-			               ?? throw new InvalidDataException("Loaded Microsoft.Data.Sqlite has no SqliteConnection type.");
-			var cs = $"Data Source={dbPath};Mode=ReadOnly;Cache=Shared";
-			using var conn = (IDisposable)(Activator.CreateInstance(connType, cs)
-			                              ?? throw new InvalidDataException("Could not create Palantir SQLite connection."));
-			connType.GetMethod("Open")!.Invoke(conn, null);
-			ValidateSqliteSchema(connType, conn);
-
-			var sourceRecords = new List<PalantirSourceMarkerRecord>();
-			using IDisposable cmd = CreateCommand(
-				connType,
-				conn,
-				"SELECT Id, Type, X, Y, Z, Confirmations, Local, Synced " +
-				$"FROM Markers WHERE Territory = {territoryId} ORDER BY Id");
-			object rdr = ExecuteReader(cmd);
-			using var rdrDisposable = (IDisposable)rdr;
-			Type rdrType = rdr.GetType();
-			MethodInfo readM = rdrType.GetMethod("Read")!;
-			MethodInfo getInt32 = rdrType.GetMethod("GetInt32", [typeof(int)])!;
-			MethodInfo getDouble = rdrType.GetMethod("GetDouble", [typeof(int)])!;
-			MethodInfo getString = rdrType.GetMethod("GetString", [typeof(int)])!;
-
-			while ((bool)readM.Invoke(rdr, null)!)
-			{
-				string id = (string)getString.Invoke(rdr, [0])!;
-				int typeVal = (int)getInt32.Invoke(rdr, [1])!;
-				float x = ReadExactSingle(getDouble, rdr, 2, id, "X");
-				float y = ReadExactSingle(getDouble, rdr, 3, id, "Y");
-				float z = ReadExactSingle(getDouble, rdr, 4, id, "Z");
-				int confirmations = (int)getInt32.Invoke(rdr, [5])!;
-				int local = (int)getInt32.Invoke(rdr, [6])!;
-				int synced = (int)getInt32.Invoke(rdr, [7])!;
-				if (local is not (0 or 1) || synced is not (0 or 1))
-					throw new InvalidDataException(
-						$"Palantir Markers Id {id} has unsupported Local/Synced values {local}/{synced}.");
-
-				// Type 3 (Debug) and any future non-trap/hoard marker are not candidates;
-				// keep them in the report but out of the position universe.
-				string? quarantineReason = typeVal is (1 or 2)
-					? PalantirImportPolicy.GetQuarantineReason(territoryId, x, y, z)
-					: "unsupportedMarkerType";
-
-				if (quarantineReason == null)
-				{
-					markers.Add(new Marker(
-						typeVal == 1 ? "Trap" : "Hoard",
-						x,
-						y,
-						z));
-				}
-				sourceRecords.Add(new PalantirSourceMarkerRecord
-				{
-					Id = id,
-					Type = typeVal,
-					X = x,
-					Y = y,
-					Z = z,
-					Confirmations = confirmations,
-					Local = local == 1,
-					Synced = synced == 1,
-					QuarantineReason = quarantineReason
-				});
-			}
-
-			importReport = PalantirTerritoryImportReport.Create(
-				Path.GetFileName(dbPath),
-				territoryId,
-				sourceRecords,
-				DateTime.UtcNow);
-			return markers.Count > 0;
-		}
-
-		private static void ValidateSqliteSchema(Type connType, IDisposable conn)
-		{
-			var columns = new List<PalantirSqliteColumn>();
-			using IDisposable cmd = CreateCommand(connType, conn, "PRAGMA table_info(Markers)");
-			object rdr = ExecuteReader(cmd);
-			using var rdrDisposable = (IDisposable)rdr;
-			Type rdrType = rdr.GetType();
-			MethodInfo readM = rdrType.GetMethod("Read")!;
-			MethodInfo getInt32 = rdrType.GetMethod("GetInt32", [typeof(int)])!;
-			MethodInfo getString = rdrType.GetMethod("GetString", [typeof(int)])!;
-			while ((bool)readM.Invoke(rdr, null)!)
-			{
-				columns.Add(new PalantirSqliteColumn(
-					(int)getInt32.Invoke(rdr, [0])!,
-					(string)getString.Invoke(rdr, [1])!,
-					(string)getString.Invoke(rdr, [2])!,
-					(int)getInt32.Invoke(rdr, [3])! != 0,
-					(int)getInt32.Invoke(rdr, [5])! != 0));
-			}
-
-			PalantirImportPolicy.ValidateSqliteSchema(columns);
-		}
-
-		private static IDisposable CreateCommand(Type connType, IDisposable conn, string commandText)
-		{
-			object cmd = connType.GetMethod("CreateCommand")!.Invoke(conn, null)
-			             ?? throw new InvalidDataException("Could not create Palantir SQLite command.");
-			cmd.GetType().GetProperty("CommandText")!.SetValue(cmd, commandText);
-			return (IDisposable)cmd;
-		}
-
-		private static object ExecuteReader(IDisposable cmd)
-		{
-			MethodInfo executeReader = cmd.GetType().GetMethod("ExecuteReader", Type.EmptyTypes)
-			                           ?? throw new InvalidDataException("Palantir SQLite command has no ExecuteReader method.");
-			return executeReader.Invoke(cmd, null)
-			       ?? throw new InvalidDataException("Palantir SQLite command returned no reader.");
-		}
-
-		private static float ReadExactSingle(
-			MethodInfo getDouble,
-			object reader,
-			int ordinal,
-			string id,
-			string coordinate)
-		{
-			double raw = (double)getDouble.Invoke(reader, [ordinal])!;
-			float value = (float)raw;
-			if ((double)value != raw)
-			{
-				throw new InvalidDataException(
-					$"Palantir Markers Id {id} coordinate {coordinate} cannot be represented " +
-					"exactly by Palantir's declared single-precision coordinate contract.");
-			}
-
-			return value;
 		}
 
 		public static List<Vector3> GetTrapPositionsCurrentTerritory()
@@ -233,52 +47,110 @@ namespace DeepDungeon.Fsd.Dalamud.Map
 			return GetPositionsCurrentTerritory(includeTraps: true, includeHoards: true);
 		}
 
+		public static List<Vector3> GetCandidatePositionsForTerritory(ushort territoryId)
+		{
+			lock (_lock)
+			{
+				EnsureLoaded_NoLock();
+				return CollectPositions_NoLock(territoryId, includeTraps: true, includeHoards: true);
+			}
+		}
+
+		public static int GetLoadedTerritoryCount()
+		{
+			lock (_lock)
+			{
+				EnsureLoaded_NoLock();
+				return _markersByTerritory.Count;
+			}
+		}
+
 		private static List<Vector3> GetPositionsCurrentTerritory(bool includeTraps, bool includeHoards)
 		{
 			lock (_lock)
 			{
-				var result = new List<Vector3>();
-				if (_markersByTerritory.TryGetValue(_lastTerritory, out var list))
+				EnsureLoaded_NoLock();
+				return CollectPositions_NoLock(_lastTerritory, includeTraps, includeHoards);
+			}
+		}
+
+		private static List<Vector3> CollectPositions_NoLock(ushort territoryId, bool includeTraps, bool includeHoards)
+		{
+			var result = new List<Vector3>();
+			if (territoryId != 0 && _markersByTerritory.TryGetValue(territoryId, out var list))
+			{
+				for (int i = 0; i < list.Count; i++)
 				{
-					for (int i = 0; i < list.Count; i++)
+					var m = list[i];
+					if ((m.Type == 1 && includeTraps) || (m.Type == 2 && includeHoards))
 					{
-						var m = list[i];
-						if (m.Type == "Trap" && includeTraps ||
-						    m.Type == "Hoard" && includeHoards)
-						{
-							if (PalantirImportPolicy.GetQuarantineReason(_lastTerritory, m.X, m.Y, m.Z) != null)
-								continue;
-							result.Add(new Vector3(m.X, m.Y, m.Z));
-						}
+						if (PalantirImportPolicy.GetQuarantineReason(territoryId, m.X, m.Y, m.Z) != null)
+							continue;
+						result.Add(new Vector3(m.X, m.Y, m.Z));
 					}
 				}
-				return result;
 			}
+			return result;
 		}
 
-		private static void SaveImportReport_NoLock(PalantirTerritoryImportReport report)
+		private static void EnsureLoaded_NoLock()
 		{
-			string baseDir = Service.PluginInterface.GetPluginConfigDirectory();
-			string path = Path.Combine(baseDir, $"{ImportReportFilePrefix}-{report.TerritoryId}.json");
-			var json = JsonSerializer.Serialize(report, new JsonSerializerOptions
-			{
-				WriteIndented = true,
-				PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-				DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
-			});
-			File.WriteAllText(path, json);
-		}
+			if (_loaded)
+				return;
+			_loaded = true;
 
-		public static bool LastFetchFailedForCurrentTerritory
-		{
-			get
+			try
 			{
-				lock (_lock)
+				using Stream? stream = typeof(PalantirData).Assembly.GetManifestResourceStream(EmbeddedResourceName);
+				if (stream == null)
 				{
-					return !_lastFetchSucceeded && _lastTerritory != 0;
+					Service.Log?.Warning($"[BuiltinMarkers] Embedded resource '{EmbeddedResourceName}' was not found.");
+					return;
 				}
+
+				using var gz = new GZipStream(stream, CompressionMode.Decompress);
+				using var doc = JsonDocument.Parse(gz);
+				int totalMarkers = 0;
+				foreach (JsonProperty prop in doc.RootElement.EnumerateObject())
+				{
+					if (!ushort.TryParse(prop.Name, NumberStyles.None, CultureInfo.InvariantCulture, out ushort terr))
+						continue;
+					if (prop.Value.ValueKind != JsonValueKind.Array)
+						continue;
+
+					var list = new List<Marker>(prop.Value.GetArrayLength());
+					foreach (JsonElement item in prop.Value.EnumerateArray())
+					{
+						if (item.ValueKind != JsonValueKind.Array || item.GetArrayLength() != 4)
+							continue;
+						int typeVal = item[0].GetInt32();
+						if (typeVal is not (1 or 2))
+							continue;
+						float x = item[1].GetSingle();
+						float y = item[2].GetSingle();
+						float z = item[3].GetSingle();
+						if (PalantirImportPolicy.GetQuarantineReason(terr, x, y, z) != null)
+							continue;
+						list.Add(new Marker((byte)typeVal, x, y, z));
+					}
+
+					if (list.Count > 0)
+					{
+						_markersByTerritory[terr] = list;
+						totalMarkers += list.Count;
+					}
+				}
+
+				Service.Log?.Info($"[BuiltinMarkers] Loaded {totalMarkers} built-in Deep Dungeon markers across {_markersByTerritory.Count} territories.");
+			}
+			catch (Exception ex)
+			{
+				Service.Log?.Error($"[BuiltinMarkers] Failed to load built-in marker resource: {ex}");
 			}
 		}
+
+		// Built-in static markers never fail external Palantir fetches.
+		public static bool LastFetchFailedForCurrentTerritory => false;
 
 		public static bool HasMarkersForCurrentTerritory
 		{
@@ -286,8 +158,10 @@ namespace DeepDungeon.Fsd.Dalamud.Map
 			{
 				lock (_lock)
 				{
-					return _validCountByTerritory.TryGetValue(_lastTerritory, out int validCount) &&
-					       validCount > 0;
+					EnsureLoaded_NoLock();
+					return _lastTerritory != 0 &&
+					       _markersByTerritory.TryGetValue(_lastTerritory, out var list) &&
+					       list.Count > 0;
 				}
 			}
 		}

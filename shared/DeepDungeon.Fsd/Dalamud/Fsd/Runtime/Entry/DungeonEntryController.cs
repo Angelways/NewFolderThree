@@ -20,6 +20,7 @@ internal sealed class DungeonEntryController : IDisposable
     private readonly PreparedSaveBinding? _prepared;
     private readonly bool _verifyOnly, _strictSlot;
     private readonly int? _replacementSlot;
+    private readonly Func<SaveSlotSnapshot, bool>? _isReplacementProtected;
     private EntranceWindowCleanup _cleanup = new();
     private EntryDispatchGate _dispatch = new(InteractionTiming.GetTransitionRetryMilliseconds());
     private RunContext? _context;
@@ -40,7 +41,7 @@ internal sealed class DungeonEntryController : IDisposable
 
     public DungeonEntryController(DungeonData dungeon, int floor, int preferredSlot = 0,
         PreparedSaveBinding? prepared = null, bool verifyOnly = false, int? replacementSlot = null,
-        bool strictSlot = false)
+        bool strictSlot = false, Func<SaveSlotSnapshot, bool>? isReplacementProtected = null)
     {
         if ((prepared?.InspectSlot != null || prepared?.FailedAttemptFloor != null) && !verifyOnly)
             throw new ArgumentException("只讀驗證綁定只能用於驗證模式。", nameof(prepared));
@@ -51,6 +52,7 @@ internal sealed class DungeonEntryController : IDisposable
         _verifyOnly = verifyOnly;
         _replacementSlot = replacementSlot;
         _strictSlot = strictSlot;
+        _isReplacementProtected = isReplacementProtected;
     }
 
     public void Prepare(RunContext context)
@@ -177,9 +179,17 @@ internal sealed class DungeonEntryController : IDisposable
                 if (candidates.Length == 0)
                 {
                     const string full = "存檔列表沒有可用空槽，無法新建。";
-                    if (_replacementSlot is not { } slot || SaveSlotReplacementPolicy.FindCandidate(ui.Slots, slot) is not { } candidate)
+                    if (_replacementSlot is not { } slot)
                         return Fail(full);
-                    ReplacementCandidate = candidate;
+                    var candidate = SaveSlotReplacementPolicy.FindCandidate(ui.Slots, slot, _isReplacementProtected);
+                    if (candidate is not { } chosen)
+                    {
+                        bool allProtected = _isReplacementProtected != null &&
+                            ui.Slots.Count == 2 &&
+                            ui.Slots.All(s => !s.Empty && _isReplacementProtected(s));
+                        return Fail(allProtected ? "兩個存檔槽皆已達目標層並保留，不會自動清理。" : full);
+                    }
+                    ReplacementCandidate = chosen;
                     SetStatus("兩個存檔槽皆已使用。");
                     Result = new(EntryOutcome.SaveSlotsFull, -1, SourceFloor, full);
                     return Result;

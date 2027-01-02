@@ -28,6 +28,11 @@ public sealed class Configuration : IPluginConfiguration, IFsdSettingsStore
     public float MachinistSmartAoeBuffer { get; set; } = 2.0f;
     public bool MachinistAutoDisableRsr { get; set; } = true;
     public bool MachinistActiveOutsideFsdInDeepDungeon { get; set; }
+    public bool BuiltInBlackMageRotationEnabled { get; set; } = true;
+    public BlmSmartAoeMode BlackMageSmartAoeMode { get; set; } = BlmSmartAoeMode.DungeonRecommended;
+    public float BlackMageSmartAoeBuffer { get; set; } = 2.0f;
+    public bool BlackMageAutoDisableExternalAcr { get; set; } = true;
+    public bool BlackMageActiveOutsideFsdInDeepDungeon { get; set; }
     public bool AutoFoodEnabled { get; set; }
     public uint AutoFoodItemId { get; set; }
     public bool AutoFoodItemIsHq { get; set; }
@@ -35,6 +40,10 @@ public sealed class Configuration : IPluginConfiguration, IFsdSettingsStore
     public bool AutoFoodFallbackToNq { get; set; } = true;
     public bool CommunityTelemetryEnabled { get; set; } = true;
     public string CommunityEvidenceInstallationToken { get; set; } = string.Empty;
+    public bool CompactUiMode { get; set; }
+    public bool CompactMiniMapExpanded { get; set; }
+    public float? CompactHeightCollapsed { get; set; }
+    public float? CompactHeightExpanded { get; set; }
 
     public void Initialize(IDalamudPluginInterface pluginInterface)
         => _pluginInterface = pluginInterface ?? throw new ArgumentNullException(nameof(pluginInterface));

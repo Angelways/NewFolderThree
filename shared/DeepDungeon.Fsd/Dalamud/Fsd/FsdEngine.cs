@@ -324,9 +324,12 @@ namespace DeepDungeon.Fsd.Dalamud
             _fsfScenarioIndex = GetEffectiveScenarioIndex();
             string? selectedDetailedMapScenario =
                 GetSelectedDetailedMapScenarioKey();
+            bool selectedScenarioFinalized = selectedDetailedMapScenario != null &&
+                DetailedMapScenarioCatalog.TryGetByKey(selectedDetailedMapScenario, out var selectedScenarioDef) &&
+                selectedScenarioDef.IsFinalized;
             bool detailedMapEnabled =
-                _configuration.UseDetailedMap &&
-                (_detailedMapHostOptions.IsDetailedMapAllowed?.Invoke() ?? true) &&
+                (selectedScenarioFinalized ||
+                 (_configuration.UseDetailedMap && (_detailedMapHostOptions.IsDetailedMapAllowed?.Invoke() ?? true))) &&
                 _detailedMapCatalogManager.HasUsableDetailedMap;
             bool runActive = _ddHost?.FsdActive == true;
             if (!runActive && detailedMapEnabled && selectedDetailedMapScenario != null &&

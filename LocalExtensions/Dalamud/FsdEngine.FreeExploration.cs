@@ -15,7 +15,7 @@ internal partial class FsdEngine
         int index = Array.IndexOf(starts, preferences.SecondSaveStart);
         if (index < 0) index = starts.Length - 1;
         ImGui.SetNextItemWidth(180);
-        if (ImGui.Combo("另一檔為空時的起始樓層##secondStart", ref index,
+        if (ImGui.Combo("另一槽重開時的起始樓層##secondStart", ref index,
             starts.Select(x => $"{x} 層").ToArray(), starts.Length))
         {
             preferences.SecondSaveStart = starts[index];
@@ -69,10 +69,8 @@ internal partial class FsdEngine
         }
         if (continuation && preferences.KeepSave && preferences.Cycles == 2)
         {
-            if (inDuty || _externalSelected is { } first && _externalSlots.Any(s => s.Index != first.Index && s.Empty))
+            if (inDuty || _externalSelected.HasValue)
                 DrawSecondSaveStart(settings.DungeonId, preferences.EndFloor, preferences);
-            else if (_externalSelected.HasValue)
-                ImGui.TextWrapped("另一存檔依現有進度續打，達標即結束。");
         }
         else ImGui.TextWrapped("到達結束樓層才計 1 輪。兩個空檔共用起始樓層，起點須已解鎖。");
         ImGui.EndDisabled();
@@ -86,8 +84,7 @@ internal partial class FsdEngine
         if (_externalSelected == null || _externalDungeon != dungeon ||
             _externalCharacter != Service.PlayerState.ContentId || _externalJob == 0 ||
             _externalJob != Service.LocalPlayer?.ClassJob.RowId) return false;
-        return TryReadExternalSaveList(dungeon, out var fresh, out error) &&
-            ExternalSavePolicy.TryValidate(selected, fresh, dungeon, out error);
+        return TryValidateExternalSaveForStart(dungeon, selected, out error);
     }
 
     private FsdControlResult StartFreeExploration(FsdStartRequest request, uint dungeon)

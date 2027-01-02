@@ -13,7 +13,9 @@ public sealed record DetailedMapScenarioDefinition(
     uint TerritoryId,
     byte FloorSetStart,
     byte FirstCoveredFloor,
-    byte LastCoveredFloor)
+    byte LastCoveredFloor,
+    bool IsFinalized = false,
+    string? FinalReleaseId = null)
 {
     public int[] Floors => Enumerable
         .Range(FirstCoveredFloor, LastCoveredFloor - FirstCoveredFloor + 1)
@@ -37,7 +39,9 @@ public static class DetailedMapScenarioCatalog
             TerritoryId: 1283,
             FloorSetStart: 21,
             FirstCoveredFloor: 21,
-            LastCoveredFloor: 29);
+            LastCoveredFloor: 29,
+            IsFinalized: true,
+            FinalReleaseId: "final");
 
     public static readonly DetailedMapScenarioDefinition PilgrimsTraverse31To40 =
         new(
@@ -47,7 +51,9 @@ public static class DetailedMapScenarioCatalog
             TerritoryId: 1284,
             FloorSetStart: 31,
             FirstCoveredFloor: 31,
-            LastCoveredFloor: 39);
+            LastCoveredFloor: 39,
+            IsFinalized: true,
+            FinalReleaseId: "final");
 
     public static readonly DetailedMapScenarioDefinition EurekaOrthos21To30 =
         new(
@@ -57,7 +63,9 @@ public static class DetailedMapScenarioCatalog
             TerritoryId: 1101,
             FloorSetStart: 21,
             FirstCoveredFloor: 21,
-            LastCoveredFloor: 29);
+            LastCoveredFloor: 29,
+            IsFinalized: false,
+            FinalReleaseId: null);
 
     private static readonly DetailedMapScenarioDefinition[] All =
     [

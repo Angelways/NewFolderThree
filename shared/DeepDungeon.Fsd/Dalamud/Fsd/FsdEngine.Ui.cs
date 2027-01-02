@@ -28,6 +28,20 @@ using DeepDungeon.Fsd.Core;
 
 namespace DeepDungeon.Fsd.Dalamud
 {
+    public sealed record CompactUiSnapshot(
+        uint DungeonId,
+        string DungeonName,
+        string ModeName,
+        int CurrentFloor,
+        bool InDeepDungeon,
+        bool FsdActive,
+        string StatusLine,
+        string LoopSummary,
+        string RecoveryPotionName,
+        int RecoveryPotionThreshold,
+        bool AutoRecoveryPotionEnabled,
+        int? RecoveryPotionCount);
+
     internal partial class FsdEngine
     {
         public unsafe void DrawDeepDungeonDebugPanel(ref bool showLosMap)
@@ -259,6 +273,484 @@ namespace DeepDungeon.Fsd.Dalamud
 
         private static readonly string[] FloorMapSources = ["即時構建", "內建地圖"];
 
+		public unsafe void DrawFsdActionBar(Action? onOpenFloorMap = null, bool floorMapActive = false)
+		{
+			try
+			{
+				bool inDD = DeepDungeonHelper.IsInDeepDungeon();
+				bool fsdRunning = _ddHost?.FsdActive == true;
+				var liveMaps = Map.FloorMapSource.Live;
+
+				bool startDisabled = fsdRunning || inDD || _bridgeLeaveDutyContext != null ||
+					_bridgeDeleteSaveContext != null || _bridgeDeleteSaveFlow != null;
+				ImGui.BeginDisabled(startDisabled);
+				ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.15f, 0.42f, 0.31f, 1f));
+				ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.18f, 0.50f, 0.37f, 1f));
+				ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.11f, 0.33f, 0.24f, 1f));
+				if (ImGui.Button("▶ 啟動 FSD##fsf_start_top"))
+					OnFarmingStartClicked();
+				ImGui.PopStyleColor(3);
+				ImGui.EndDisabled();
+				DrawFarmingSaveConfirmation(startDisabled);
+				DrawPilgrimsJobConfirmation(FarmingJobPopup, ref _pendingFarmingJob, startDisabled);
+
+				ImGui.SameLine();
+				ImGui.BeginDisabled(!fsdRunning);
+				ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.54f, 0.17f, 0.17f, 1f));
+				ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.64f, 0.22f, 0.22f, 1f));
+				ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.42f, 0.13f, 0.13f, 1f));
+				if (ImGui.Button("■ 停止##fsf_stop_top"))
+					StopFullSelfDelving();
+				ImGui.PopStyleColor(3);
+				ImGui.EndDisabled();
+
+				bool pauseActive = ProgressionPauseLocked;
+				if (pauseActive || CanRequestProgressionPause)
+				{
+					ImGui.SameLine();
+					if (pauseActive)
+					{
+						ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.55f, 0.36f, 0.11f, 1f));
+						ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.65f, 0.44f, 0.14f, 1f));
+						ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.44f, 0.28f, 0.08f, 1f));
+					}
+					bool toggle = ImGui.Button(pauseActive
+						? "✓ 本組出本後暫停（已啟用）###fsf_pause_top"
+						: "本組出本後暫停###fsf_pause_top");
+					if (pauseActive) ImGui.PopStyleColor(3);
+					if (toggle)
+					{
+						if (pauseActive)
+							_ddHost?.ActiveFarming?.CancelPause();
+						else
+							RequestProgressionPause();
+					}
+				}
+
+				ImGui.SameLine();
+				if (ImGui.Button("導出日誌##fsf_export_logs_top"))
+				{
+					try
+					{
+						string archivePath = DeepDungeonRunLogExporter.ExportRecentToDesktop(_hostIdentity);
+						_runLogExportNotice = $"日誌置於 {archivePath.Replace('\\', '/')}";
+						_runLogExportFailed = false;
+					}
+					catch (Exception ex)
+					{
+						_runLogExportNotice = "最近三天沒有可導出的運行日誌";
+						_runLogExportFailed = true;
+						Service.Log.Error($"[FsdEngine] Run-log export failed: {ex}");
+					}
+				}
+
+				ImGui.SameLine();
+				DrawCurrentDutyContinuation(!fsdRunning && inDD);
+
+				if (liveMaps != null)
+				{
+					ImGui.SameLine();
+					liveMaps.UpdateExportStatus();
+					ImGui.BeginDisabled(liveMaps.Exporting);
+					if (ImGui.Button("導出地圖##fsf_export_maps_top")) liveMaps.Export();
+					ImGui.EndDisabled();
+				}
+
+				if (onOpenFloorMap != null)
+				{
+					string visibleJumpText = floorMapActive ? "← 返回 FSD 主控" : "◈ 查看樓層探索圖 →";
+					string mapJumpLabel = $"{visibleJumpText}##fsf_jump_map";
+					float jumpW = ImGui.CalcTextSize(visibleJumpText).X + ImGui.GetStyle().FramePadding.X * 2f;
+					float rightStart = ImGui.GetWindowContentRegionMax().X - jumpW;
+					if (rightStart > ImGui.GetItemRectMax().X - ImGui.GetWindowPos().X + 10f)
+					{
+						ImGui.SameLine();
+						ImGui.SetCursorPosX(rightStart);
+					}
+					else
+					{
+						ImGui.SameLine();
+					}
+					ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(1.00f, 0.95f, 0.54f, 1f));
+					if (ImGui.Button(mapJumpLabel))
+						onOpenFloorMap();
+					ImGui.PopStyleColor();
+				}
+
+				if (liveMaps is { ExportStatus.Length: > 0 })
+					ImGui.TextWrapped(liveMaps.ExportStatus);
+
+				if (!string.IsNullOrEmpty(_runLogExportNotice))
+				{
+					if (_runLogExportFailed)
+						ImGui.TextColored(new Vector4(1f, 0.55f, 0.55f, 1f), _runLogExportNotice);
+					else
+						ImGui.TextDisabled(_runLogExportNotice);
+				}
+
+				if (_fsdStartDenialNoticeProvider is not null)
+				{
+					var startDenialNotice = _fsdStartDenialNoticeProvider();
+					if (!string.IsNullOrEmpty(startDenialNotice))
+						ImGui.TextColored(new Vector4(1f, 0.55f, 0.55f, 1f), startDenialNotice);
+				}
+
+				if (ProgressionPauseLocked)
+					ImGui.TextWrapped("本組通關並回到入口後暫停。");
+				else if (_ddHost is { FsdActive: false, LastStatus: { Length: > 0 } pauseStatus } &&
+						 pauseStatus.StartsWith("已暫停", StringComparison.Ordinal))
+					ImGui.TextWrapped(pauseStatus);
+
+				string? topError = _farmingError ?? (_ddHost is { FsdActive: false, LastStatusIsError: true }
+					? _ddHost.LastStatus : null);
+				if (!string.IsNullOrEmpty(topError))
+				{
+					ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(1f, 0.55f, 0.55f, 1f));
+					ImGui.TextWrapped(topError);
+					ImGui.PopStyleColor();
+				}
+			}
+			catch (Exception ex)
+			{
+				ImGui.TextColored(new Vector4(1f, 0.4f, 0.4f, 1f), $"FSD 操作列錯誤: {ex.Message}");
+			}
+		}
+
+		public void DrawFsdControlColumn()
+		{
+			try
+			{
+				bool hostAssistActive = _ddHost?.AssistModeActive == true;
+				DrawFarmingSelection(hostAssistActive || _ddHost?.FsdActive == true || ProgressionPauseLocked);
+				DrawDetailedMapSettings(_ddHost?.FsdActive == true);
+				DrawFarmingOptions();
+			}
+			catch (Exception ex)
+			{
+				ImGui.TextColored(new Vector4(1f, 0.4f, 0.4f, 1f), $"DeepDungeon 控制面板錯誤: {ex.Message}");
+			}
+		}
+
+		public unsafe void DrawFloorExplorationTab()
+		{
+			try
+			{
+				bool inDD = DeepDungeonHelper.IsInDeepDungeon();
+				var eventFramework = EventFramework.Instance();
+				var deepDungeon = (InstanceContentDeepDungeon*)null;
+				if (inDD && eventFramework != null)
+					deepDungeon = eventFramework->GetInstanceContentDeepDungeon();
+
+				var (dungeonName, modeName) = GetSelectedDungeonSummary();
+				bool fsdRunning = _ddHost?.FsdActive == true;
+				var liveMaps = Map.FloorMapSource.Live;
+
+				if (deepDungeon != null)
+				{
+					DrawDeepDungeonMiniMap(deepDungeon, false);
+					DrawSelectedRoomPresentation(deepDungeon);
+
+					if (liveMaps != null && _ddHost?.AssistModeActive == true)
+					{
+						var dbg = _ddHost?.FloorController?.GetDebugSnapshot();
+						if (dbg?.Work.Count > 0)
+							DrawFloorWorkOverlay(dbg.Work);
+					}
+				}
+				else
+				{
+					if (ImGui.BeginTable("##floorMapStandbyCols", 2, ImGuiTableFlags.SizingStretchProp))
+					{
+						ImGui.TableSetupColumn("##standbyMap", ImGuiTableColumnFlags.WidthStretch, 0.52f);
+						ImGui.TableSetupColumn("##standbyInfo", ImGuiTableColumnFlags.WidthStretch, 0.48f);
+						ImGui.TableNextRow();
+
+						ImGui.TableSetColumnIndex(0);
+						ImGui.TextColored(new Vector4(1.00f, 0.95f, 0.54f, 1f), "◆ 樓層探索圖");
+						ImGui.Spacing();
+						DrawStandbyRoomGrid();
+
+						ImGui.TableSetColumnIndex(1);
+						ImGui.TextColored(new Vector4(1.00f, 0.95f, 0.54f, 1f), "◆ 魔土／道具快捷列");
+						ImGui.Spacing();
+						ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(0.71f, 0.62f, 0.45f, 1f));
+						ImGui.TextWrapped("進入深宮後顯示本局魔土器、魔石與仿生體剩餘數量，點擊即可使用。");
+						ImGui.PopStyleColor();
+						ImGui.Spacing();
+						ImGui.Separator();
+						ImGui.Spacing();
+						ImGui.TextColored(new Vector4(0.91f, 0.72f, 0.32f, 1f), $"當前目標：{dungeonName} · {modeName}");
+						ImGui.TextColored(
+							fsdRunning ? new Vector4(0.55f, 1.00f, 0.78f, 1f) : new Vector4(0.71f, 0.62f, 0.45f, 1f),
+							fsdRunning ? "運行狀態：● FSD 運行中" : "運行狀態：○ 本外待機");
+
+						ImGui.EndTable();
+					}
+					ImGui.Spacing();
+					ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(0.71f, 0.62f, 0.45f, 1f));
+					ImGui.TextWrapped("目前不在深宮／獨立副本內，進入深宮後將即時同步 5×5 樓層格網與可點擊尋路房間。");
+					ImGui.PopStyleColor();
+				}
+
+				if (liveMaps != null)
+				{
+					ImGui.Spacing();
+					ImGui.Separator();
+					ImGui.Spacing();
+					bool hostAssistActive = _ddHost?.AssistModeActive == true;
+					int mapSource = _configuration.UseBuiltInFloorMaps ? 1 : 0;
+					ImGui.BeginDisabled(hostAssistActive || ProgressionPauseLocked);
+					ImGui.SetNextItemWidth(220f);
+					if (ImGui.Combo("底圖來源##fsdFloorMapSource", ref mapSource, FloorMapSources, FloorMapSources.Length))
+					{
+						_configuration.UseBuiltInFloorMaps = mapSource == 1;
+						_configuration.Save();
+						Map.FloorMapSource.Select(_configuration.UseBuiltInFloorMaps);
+					}
+					ImGui.EndDisabled();
+				}
+
+				ImGui.Spacing();
+				DrawDeepDungeonOverlayToggles();
+			}
+			catch (Exception ex)
+			{
+				ImGui.TextColored(new Vector4(1f, 0.4f, 0.4f, 1f), $"樓層探索圖錯誤: {ex.Message}");
+			}
+		}
+
+		public CompactUiSnapshot GetCompactUiSnapshot()
+		{
+			bool inDD = DeepDungeonHelper.IsInDeepDungeon();
+			bool fsdRunning = _ddHost?.FsdActive == true;
+			var (selDungeon, selMode) = GetSelectedDungeonSummary();
+			uint activeDungeonId = inDD && _dutyState is { DungeonId: > 0 }
+				? _dutyState.DungeonId
+				: (_configuration.Farming.DungeonId is 1u or 2u or 3u ? _configuration.Farming.DungeonId : 4u);
+			string dungeonName = activeDungeonId switch
+			{
+				1u => "死者宮殿",
+				2u => "天之御柱",
+				3u => "正統優雷卡",
+				4u => "朝聖交錯路",
+				_ => selDungeon,
+			};
+			int currentFloor = inDD && _dutyState is { Floor: > 0 } ? _dutyState.Floor : 0;
+
+			// Refresh recovery potion cache if stale
+			if (DateTime.UtcNow >= _nextCompanionCheck)
+			{
+				_nextCompanionCheck = DateTime.UtcNow.AddSeconds(1);
+				for (int i = 0; i < DungeonCatalog.All.Length; i++)
+				{
+					var d = DungeonCatalog.All[i];
+					var item = Items.ItemManager.GetOrRegister(d.RecoveryPotionItemId);
+					_recoveryPotionNames[i] = item.IsValid ? item.Name : d.RecoveryPotionName;
+					_recoveryPotionCounts[i] = Service.LocalPlayer != null &&
+						DeepDungeonLootTracker.TryGetItemCount(d.RecoveryPotionItemId, out int count, out _)
+						? count : null;
+				}
+			}
+			int potIdx = Array.FindIndex(DungeonCatalog.All, d => d.DutyDungeonId == activeDungeonId);
+			if (potIdx < 0) potIdx = 0;
+			string potName = !string.IsNullOrWhiteSpace(_recoveryPotionNames[potIdx])
+				? _recoveryPotionNames[potIdx]
+				: DungeonCatalog.All[potIdx].RecoveryPotionName;
+			int? potCount = _recoveryPotionCounts[potIdx];
+
+			var settings = _configuration.Farming;
+			var mode = settings.RelicMaterial ? FarmingMode.Hoard : settings.GetMode(activeDungeonId);
+			var prefs = settings.GetPreferences(_configuration, mode);
+			string loopSummary;
+			if (fsdRunning && _ddHost != null)
+			{
+				bool keep = _ddHost.Context?.FarmingPlan?.KeepSave == true;
+				string targetText = _ddHost.Infinite ? "∞" : _ddHost.TargetLoops.ToString();
+				loopSummary = $"輪數 {_ddHost.CompletedLoops}/{targetText}{(keep ? " · 保檔" : "")}";
+			}
+			else if (prefs.KeepSave)
+			{
+				int retained = TaskContinuationPolicy.RetainedCycles(prefs.Cycles);
+				loopSummary = $"目標 {retained} 檔 · 保檔";
+			}
+			else if (prefs.Infinite)
+			{
+				loopSummary = "無限循環";
+			}
+			else
+			{
+				loopSummary = $"循環 {Math.Max(1, prefs.Cycles)} 次";
+			}
+
+			string statusLine = fsdRunning
+				? (!string.IsNullOrWhiteSpace(_ddHost?.CurrentStatus) ? _ddHost!.CurrentStatus : "FSD 運行中")
+				: (ProgressionPauseLocked
+					? "本組通關並回到入口後暫停。"
+					: $"已選定「{selMode}」，點擊啟動 FSD 開始。");
+
+			return new CompactUiSnapshot(
+				activeDungeonId,
+				dungeonName,
+				selMode,
+				currentFloor,
+				inDD,
+				fsdRunning,
+				statusLine,
+				loopSummary,
+				potName,
+				_configuration.RecoveryPotionHpThresholdPercent,
+				_configuration.AutoUseRecoveryPotion,
+				potCount);
+		}
+
+		public void DrawCompactActionControls()
+		{
+			try
+			{
+				bool inDD = DeepDungeonHelper.IsInDeepDungeon();
+				bool fsdRunning = _ddHost?.FsdActive == true;
+				bool startDisabled = fsdRunning || inDD || _bridgeLeaveDutyContext != null ||
+					_bridgeDeleteSaveContext != null || _bridgeDeleteSaveFlow != null;
+
+				float availW = MathF.Max(200f, ImGui.GetContentRegionAvail().X);
+				float gap = 6f;
+				float halfW = MathF.Floor((availW - gap) * 0.5f);
+				float btnH = MathF.Round(ImGui.GetFrameHeight() + 4f);
+
+				ImGui.BeginDisabled(startDisabled);
+				ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.15f, 0.42f, 0.31f, 1f));
+				ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.18f, 0.50f, 0.37f, 1f));
+				ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.11f, 0.33f, 0.24f, 1f));
+				if (ImGui.Button("▶ 啟動 FSD##compact_start", new Vector2(halfW, btnH)))
+					OnFarmingStartClicked();
+				ImGui.PopStyleColor(3);
+				ImGui.EndDisabled();
+				DrawFarmingSaveConfirmation(startDisabled);
+				DrawPilgrimsJobConfirmation(FarmingJobPopup, ref _pendingFarmingJob, startDisabled);
+
+				ImGui.SameLine(0f, gap);
+				ImGui.BeginDisabled(!fsdRunning);
+				ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.54f, 0.17f, 0.17f, 1f));
+				ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.64f, 0.22f, 0.22f, 1f));
+				ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.42f, 0.13f, 0.13f, 1f));
+				if (ImGui.Button("■ 停止##compact_stop", new Vector2(availW - halfW - gap, btnH)))
+					StopFullSelfDelving();
+				ImGui.PopStyleColor(3);
+				ImGui.EndDisabled();
+
+				bool pauseActive = ProgressionPauseLocked;
+				bool canPause = pauseActive || CanRequestProgressionPause;
+				ImGui.BeginDisabled(!canPause);
+				if (pauseActive)
+				{
+					ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.55f, 0.36f, 0.11f, 1f));
+					ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.65f, 0.44f, 0.14f, 1f));
+					ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.44f, 0.28f, 0.08f, 1f));
+				}
+				bool pauseClicked = ImGui.Button(
+					pauseActive ? "✓ 本組出本後暫停（已啟用）###compact_pause" : "本組出本後暫停###compact_pause",
+					new Vector2(availW, btnH));
+				if (pauseActive) ImGui.PopStyleColor(3);
+				if (pauseClicked)
+				{
+					if (pauseActive)
+						_ddHost?.ActiveFarming?.CancelPause();
+					else
+						RequestProgressionPause();
+				}
+				ImGui.EndDisabled();
+
+				if (!fsdRunning && inDD)
+					DrawCurrentDutyContinuation(true);
+
+				if (_fsdStartDenialNoticeProvider is not null)
+				{
+					var startDenialNotice = _fsdStartDenialNoticeProvider();
+					if (!string.IsNullOrEmpty(startDenialNotice))
+					{
+						ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(1f, 0.55f, 0.55f, 1f));
+						ImGui.TextWrapped(startDenialNotice);
+						ImGui.PopStyleColor();
+					}
+				}
+
+				string? topError = _farmingError ?? (_ddHost is { FsdActive: false, LastStatusIsError: true }
+					? _ddHost.LastStatus : null);
+				if (!string.IsNullOrEmpty(topError))
+				{
+					ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(1f, 0.55f, 0.55f, 1f));
+					ImGui.TextWrapped(topError);
+					ImGui.PopStyleColor();
+				}
+			}
+			catch (Exception ex)
+			{
+				ImGui.TextColored(new Vector4(1f, 0.4f, 0.4f, 1f), $"精簡操作列錯誤: {ex.Message}");
+			}
+		}
+
+		public unsafe void DrawCompactMiniMap()
+		{
+			try
+			{
+				bool inDD = DeepDungeonHelper.IsInDeepDungeon();
+				var eventFramework = EventFramework.Instance();
+				var deepDungeon = inDD && eventFramework != null
+					? eventFramework->GetInstanceContentDeepDungeon()
+					: null;
+
+				float availW = ImGui.GetContentRegionAvail().X;
+				if (deepDungeon != null)
+				{
+					const float mapW = 5 * 36f + 4 * 6f;
+					float padLeft = MathF.Max(0f, MathF.Floor((availW - mapW) * 0.5f));
+					if (padLeft > 0f) ImGui.SetCursorPosX(ImGui.GetCursorPosX() + padLeft);
+					DrawDeepDungeonMiniMap(deepDungeon, false);
+				}
+				else
+				{
+					const float standbyW = 5 * 24f + 4 * 3f + 14f;
+					float padLeft = MathF.Max(0f, MathF.Floor((availW - standbyW) * 0.5f));
+					if (padLeft > 0f) ImGui.SetCursorPosX(ImGui.GetCursorPosX() + padLeft);
+					DrawStandbyRoomGrid(tileSize: 24f, gap: 3f);
+					ImGui.Spacing();
+					ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(0.71f, 0.62f, 0.45f, 1f));
+					ImGui.TextWrapped("進入深宮後即時顯示5×5房間格網，點擊已探索格可直接自動尋路。");
+					ImGui.PopStyleColor();
+				}
+			}
+			catch (Exception ex)
+			{
+				ImGui.TextColored(new Vector4(1f, 0.4f, 0.4f, 1f), $"迷你探索圖錯誤: {ex.Message}");
+			}
+		}
+
+		private static void DrawStandbyRoomGrid(float tileSize = 36f, float gap = 5f)
+		{
+			float gridW = 5 * tileSize + 4 * gap;
+			var dl = ImGui.GetWindowDrawList();
+			var pos = ImGui.GetCursorScreenPos();
+			var frameMin = new Vector2(MathF.Round(pos.X), MathF.Round(pos.Y));
+			var frameMax = frameMin + new Vector2(gridW + 14f, gridW + 14f);
+
+			dl.AddRectFilled(frameMin, frameMax, ImGui.ColorConvertFloat4ToU32(new Vector4(0.07f, 0.05f, 0.03f, 1f)));
+			dl.AddRect(frameMin, frameMax, ImGui.ColorConvertFloat4ToU32(new Vector4(0.30f, 0.24f, 0.15f, 1f)), 0f, ImDrawFlags.None, 2f);
+
+			uint emptyCol = ImGui.ColorConvertFloat4ToU32(new Vector4(0.11f, 0.09f, 0.06f, 1f));
+			uint borderCol = ImGui.ColorConvertFloat4ToU32(new Vector4(0.18f, 0.15f, 0.10f, 1f));
+			for (int r = 0; r < 5; r++)
+			{
+				for (int c = 0; c < 5; c++)
+				{
+					var tMin = frameMin + new Vector2(7f + c * (tileSize + gap), 7f + r * (tileSize + gap));
+					var tMax = tMin + new Vector2(tileSize, tileSize);
+					dl.AddRectFilled(tMin, tMax, emptyCol);
+					dl.AddRect(tMin, tMax, borderCol, 0f, ImDrawFlags.None, 1f);
+				}
+			}
+			ImGui.Dummy(new Vector2(gridW + 14f, gridW + 14f));
+		}
+
 		// Formal panel (top): map with Banded controls/status
 		public unsafe void DrawDeepDungeonFormalPanel()
 		{
@@ -325,17 +817,25 @@ namespace DeepDungeon.Fsd.Dalamud
 					bool startDisabled = fsdRunning || inDD || _bridgeLeaveDutyContext != null ||
 						_bridgeDeleteSaveContext != null || _bridgeDeleteSaveFlow != null;
 					ImGui.BeginDisabled(startDisabled);
-					if (ImGui.Button("啟動 FSD##fsf_start_top"))
+					ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.15f, 0.42f, 0.31f, 1f));
+					ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.18f, 0.50f, 0.37f, 1f));
+					ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.11f, 0.33f, 0.24f, 1f));
+					if (ImGui.Button("▶ 啟動 FSD##fsf_start_top"))
 						OnFarmingStartClicked();
+					ImGui.PopStyleColor(3);
 					ImGui.EndDisabled();
 					DrawFarmingSaveConfirmation(startDisabled);
 					DrawPilgrimsJobConfirmation(FarmingJobPopup, ref _pendingFarmingJob, startDisabled);
 					ImGui.SameLine();
 					ImGui.BeginDisabled(!fsdRunning);
-					if (ImGui.Button("停止##fsf_stop_top"))
+					ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.54f, 0.17f, 0.17f, 1f));
+					ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.64f, 0.22f, 0.22f, 1f));
+					ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.42f, 0.13f, 0.13f, 1f));
+					if (ImGui.Button("■ 停止##fsf_stop_top"))
 					{
 						StopFullSelfDelving();
 					}
+					ImGui.PopStyleColor(3);
 					ImGui.EndDisabled();
                     bool pauseActive = ProgressionPauseLocked;
                     if (pauseActive || CanRequestProgressionPause)
@@ -343,12 +843,12 @@ namespace DeepDungeon.Fsd.Dalamud
                         ImGui.SameLine();
                         if (pauseActive)
                         {
-                            ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.12f, 0.43f, 0.27f, 1f));
-                            ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.16f, 0.53f, 0.34f, 1f));
-                            ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.10f, 0.36f, 0.22f, 1f));
+                            ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.55f, 0.36f, 0.11f, 1f));
+                            ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.65f, 0.44f, 0.14f, 1f));
+                            ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.44f, 0.28f, 0.08f, 1f));
                         }
                         bool toggle = ImGui.Button(pauseActive
-                            ? "本組出本後暫停（已啟用）###fsf_pause_top"
+                            ? "✓ 本組出本後暫停（已啟用）###fsf_pause_top"
                             : "本組出本後暫停###fsf_pause_top");
                         if (pauseActive) ImGui.PopStyleColor(3);
                         if (toggle)
@@ -457,7 +957,27 @@ namespace DeepDungeon.Fsd.Dalamud
 			string? scenarioKey =
 				_detailedMapCatalogManager.ResolveScenarioKey(GetSelectedDetailedMapScenarioKey());
 			bool supported = scenarioKey != null;
+			bool scenarioFinalized = supported &&
+				DetailedMapScenarioCatalog.TryGetByKey(scenarioKey, out var scenarioDef) &&
+				scenarioDef.IsFinalized;
 			bool serviceConfigured = _detailedMapCatalogManager.HasUsableDetailedMap;
+			if (scenarioFinalized && serviceConfigured)
+			{
+				DetailedMapCatalogStatusSnapshot finalizedStatus = _detailedMapCatalogManager.GetStatus(
+					enabled: true,
+					scenarioKey);
+				ImGui.Spacing();
+				if (finalizedStatus.HasValidCatalog)
+				{
+					ImGui.TextColored(new Vector4(0.45f, 0.85f, 0.6f, 1f), "已啟用完整版詳細地圖（100%）");
+				}
+				else
+				{
+					ImGui.TextWrapped(finalizedStatus.Message);
+				}
+				return;
+			}
+
 			bool communityEnabled = _detailedMapHostOptions.IsDetailedMapAllowed?.Invoke() ?? true;
 			bool canUseDetailedMap = supported && serviceConfigured && communityEnabled;
 			bool enabled = canUseDetailedMap && _configuration.UseDetailedMap;
@@ -568,6 +1088,7 @@ namespace DeepDungeon.Fsd.Dalamud
             ImGui.EndDisabled();
 
 			var hpThreshold = _configuration.RecoveryPotionHpThresholdPercent;
+			ImGui.SetNextItemWidth(MathF.Max(140f, ImGui.GetContentRegionAvail().X - 108f));
 			if (ImGui.SliderInt("血量閾值 (%)", ref hpThreshold, 1, 99, "%d", ImGuiSliderFlags.AlwaysClamp))
 			{
 				_configuration.RecoveryPotionHpThresholdPercent = hpThreshold;
@@ -594,7 +1115,7 @@ namespace DeepDungeon.Fsd.Dalamud
 				"陷阱（世界）",
 				_configuration.NecromancerShowTrapOverlay,
 				v => _configuration.NecromancerShowTrapOverlay = v,
-				"控制是否在世界疊加層中顯示 Palantir 陷阱標記。");
+				"控制是否在世界疊加層中顯示內建深宮陷阱標記。");
 
 			DrawOverlayToggleCheckbox(
 				"自動導航房間路徑（世界）",
@@ -988,15 +1509,6 @@ namespace DeepDungeon.Fsd.Dalamud
 
 			if (showActions)
 			{
-				// Warnings below map: Palantir fetch status
-				var (fetchFailed, hasLocalMarkers) = GetPalantirStatus();
-				if (fetchFailed)
-				{
-					if (hasLocalMarkers)
-						ImGui.TextColored(new Vector4(1.0f, 0.85f, 0.3f, 1.0f), "警告：無法從 Palantir 取得資料，使用先前讀取的標記。");
-					else
-						ImGui.TextColored(new Vector4(1.0f, 0.35f, 0.35f, 1.0f), "警告：無法從 Palantir 取得資料，且本機無標記資料。");
-				}
 
 			// Action: Navigate to Passage
 		ImGui.Spacing();

@@ -6,6 +6,7 @@ using DeepDungeon.Fsd.Core;
 using DeepDungeon.Fsd.Dalamud;
 using DeepDungeon.Fsd.Dalamud.Runtime;
 using FFXIVClientStructs.Expansion;
+using NewFolderThree.UI;
 using OmenTools;
 using OmenTools.OmenService;
 
@@ -28,10 +29,14 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
     private readonly DeepDungeonMovementController _movement;
     private readonly PotdMachinistActionBlocker _potdActionBlocker;
     private readonly DeepDungeonMachinistRotation _machinistRotation;
+    private readonly DeepDungeonBlackMageRotation _blackMageRotation;
     private readonly AutoFoodController _autoFood;
     private readonly CombatRecovery _combatRecovery;
     private readonly ReconnectController _reconnect;
+    private readonly PixelFonts _pixelFonts;
+    private readonly PixelTheme _pixelTheme;
     private readonly FsdWindow _window;
+    private readonly FsdCompactWindow _compactWindow;
     private bool _disposed;
 
     public string Name => ProductIdentity.DisplayName;
@@ -51,7 +56,8 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
         IPlayerState playerState,
         IGameGui gameGui,
         IDataManager gameData,
-        IJobGauges jobGauges)
+        IJobGauges jobGauges,
+        ITextureProvider textureProvider)
     {
         _pluginInterface = pluginInterface ?? throw new ArgumentNullException(nameof(pluginInterface));
         _commandManager = commandManager ?? throw new ArgumentNullException(nameof(commandManager));
@@ -66,9 +72,12 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
         DeepDungeonMovementController? movement = null;
         PotdMachinistActionBlocker? potdActionBlocker = null;
         DeepDungeonMachinistRotation? machinistRotation = null;
+        DeepDungeonBlackMageRotation? blackMageRotation = null;
         AutoFoodController? autoFood = null;
         CombatRecovery? combatRecovery = null;
         ReconnectController? reconnect = null;
+        PixelFonts? pixelFonts = null;
+        PixelTheme? pixelTheme = null;
         var omenInitialized = false;
         var nativeInteropInitialized = false;
         var commandRegistered = false;
@@ -122,11 +131,6 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
             }
 
             Func<bool> telemetryEnabled = () => configuration.CommunityTelemetryEnabled;
-            if (!configuration.CommunityTelemetryEnabled && configuration.Fsd.UseDetailedMap)
-            {
-                configuration.Fsd.UseDetailedMap = false;
-                configuration.Save(configuration.Fsd);
-            }
             if (capabilities.CommunityEvidenceEndpoint is { } evidenceEndpoint)
             {
                 communityEvidenceCollector = new CommunityEvidenceCollector(
@@ -219,15 +223,24 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
             machinistRotation = new DeepDungeonMachinistRotation(
                 configuration, clientState, conditions, objectTable, targets, jobGauges, gameData, commandManager, pluginLog);
             _machinistRotation = machinistRotation;
+            blackMageRotation = new DeepDungeonBlackMageRotation(
+                configuration, clientState, conditions, objectTable, targets, jobGauges, gameData, commandManager, pluginLog);
+            _blackMageRotation = blackMageRotation;
             autoFood = new AutoFoodController(
                 configuration, clientState, conditions, objectTable, gameData, pluginLog);
             _autoFood = autoFood;
             reconnect = new ReconnectController(_application, clientState, playerState, objectTable,
                 conditions, gameGui, gameData, pluginLog);
             _reconnect = reconnect;
-            _window = new FsdWindow(_application, _yAxis, _combatRecovery, _machinistRotation, _autoFood, _reconnect,
-                configuration, _potdSpeed, _movement);
+            pixelFonts = new PixelFonts(pluginInterface, pluginLog);
+            _pixelFonts = pixelFonts;
+            pixelTheme = new PixelTheme(textureProvider, pluginLog);
+            _pixelTheme = pixelTheme;
+            _window = new FsdWindow(_application, _yAxis, _machinistRotation, _blackMageRotation, _autoFood, _reconnect,
+                configuration, _potdSpeed, _movement, _pixelFonts, _pixelTheme, hostVersion, SwitchToCompactMode);
+            _compactWindow = new FsdCompactWindow(_application, _autoFood, _reconnect, configuration, _pixelFonts, _pixelTheme, SwitchToFullMode);
             _windows.AddWindow(_window);
+            _windows.AddWindow(_compactWindow);
 
             _commandManager.AddHandler(ProductIdentity.Command, new CommandInfo(OnCommand)
             {
@@ -253,8 +266,11 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
             RollBack(() => { if (drawSubscribed) _pluginInterface.UiBuilder.Draw -= Draw; }, rollbackErrors);
             RollBack(() => { if (commandRegistered) _commandManager.RemoveHandler(ProductIdentity.Command); }, rollbackErrors);
             RollBack(_windows.RemoveAllWindows, rollbackErrors);
+            RollBack(() => pixelTheme?.Dispose(), rollbackErrors);
+            RollBack(() => pixelFonts?.Dispose(), rollbackErrors);
             RollBack(() => reconnect?.Dispose(), rollbackErrors);
             RollBack(() => autoFood?.Dispose(), rollbackErrors);
+            RollBack(() => blackMageRotation?.Dispose(), rollbackErrors);
             RollBack(() => machinistRotation?.Dispose(), rollbackErrors);
             RollBack(() => combatRecovery?.Dispose(), rollbackErrors);
             RollBack(() => application?.Dispose(), rollbackErrors);
@@ -322,14 +338,18 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
             _application.Update(framework);
         _movement.Update(connected ? _application.CurrentDeepDungeonState : default);
         bool scathe = _application.UpdateRetreatScathe(connected && _potdActionBlocker.CanReserveSpells);
-        bool builtInMch = _machinistRotation.ShouldSuppressExternalRsr(_application.IsRunActive, connected);
-        _potdActionBlocker.Update(_application.IsRunActive, connected, scathe, builtInMch);
+        bool builtInRotationActive =
+            _machinistRotation.ShouldSuppressExternalRsr(_application.IsRunActive, connected) ||
+            _blackMageRotation.ShouldSuppressExternalAcr(_application.IsRunActive, connected);
+        _potdActionBlocker.Update(_application.IsRunActive, connected, scathe, builtInRotationActive);
         var dutyState = connected ? _application.CurrentDeepDungeonState : default;
         _yAxis.Update(dutyState);
         bool isBossFloor = dutyState.IsValid && dutyState.FloorKind == DeepDungeon.Fsd.Runtime.DeepDungeonFloorKind.Boss;
         _autoFood.Update(connected, _application.IsRunActive, dutyState.IsInDuty || dutyState.IsInDeepDungeonTerritory, isBossFloor);
         bool yAxisOffsetActive = MathF.Abs(_yAxis.ActualYOffset) > 0.0001f && !GroundPullHeight.Suspended;
         _machinistRotation.Update(_application.IsRunActive, _application.CanRecoverCombat && !scathe,
+            _application.CanStartBossCombat, connected, dutyState, yAxisOffsetActive);
+        _blackMageRotation.Update(_application.IsRunActive, _application.CanRecoverCombat && !scathe,
             _application.CanStartBossCombat, connected, dutyState, yAxisOffsetActive);
         _combatRecovery.Update(_application.IsRunActive, _application.CanRecoverCombat && !scathe,
             _application.CanStartBossCombat, connected, _application.CurrentDeepDungeonState);
@@ -359,9 +379,49 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
         if (args.Length > 0 && args[0].Equals("fsd", StringComparison.OrdinalIgnoreCase))
             _application.HandleCommand(args[1..]);
         else
-            _window.Toggle();
+            ToggleActiveWindow();
     }
-    private void OpenWindow() => _window.IsOpen = true;
+
+    private void ToggleActiveWindow()
+    {
+        if (_window.IsOpen || _compactWindow.IsOpen)
+        {
+            _window.IsOpen = false;
+            _compactWindow.IsOpen = false;
+            return;
+        }
+        OpenWindow();
+    }
+
+    private void OpenWindow()
+    {
+        if (_configuration.CompactUiMode)
+        {
+            _window.IsOpen = false;
+            _compactWindow.IsOpen = true;
+        }
+        else
+        {
+            _compactWindow.IsOpen = false;
+            _window.IsOpen = true;
+        }
+    }
+
+    private void SwitchToCompactMode()
+    {
+        _configuration.CompactUiMode = true;
+        _configuration.SavePluginConfig();
+        _window.IsOpen = false;
+        _compactWindow.IsOpen = true;
+    }
+
+    private void SwitchToFullMode()
+    {
+        _configuration.CompactUiMode = false;
+        _configuration.SavePluginConfig();
+        _compactWindow.IsOpen = false;
+        _window.IsOpen = true;
+    }
 
     public void Dispose()
     {
@@ -372,8 +432,11 @@ public sealed class Plugin : IDalamudPlugin, IDisposable
         _pluginInterface.UiBuilder.Draw -= Draw;
         _commandManager.RemoveHandler(ProductIdentity.Command);
         _windows.RemoveAllWindows();
+        _pixelTheme.Dispose();
+        _pixelFonts.Dispose();
         _reconnect.Dispose();
         _autoFood.Dispose();
+        _blackMageRotation.Dispose();
         _machinistRotation.Dispose();
         _combatRecovery.Dispose();
         _potdActionBlocker.Dispose();

@@ -605,29 +605,35 @@ internal sealed unsafe class DeepDungeonMachinistRotation : IDisposable
     {
         if (!_configuration.MachinistAutoDisableRsr || _rsrDisabledForSession || now < _nextRsrDisableAttemptTick)
             return;
-        if (!_commands.Commands.ContainsKey("/rsr"))
-        {
-            _rsrDisabledForSession = true;
-            return;
-        }
 
+        bool anyFailed = false;
         try
         {
-            if (_commands.ProcessCommand("/rsr off"))
+            if (_commands.Commands.ContainsKey("/rsr"))
             {
-                _rsrDisabledForSession = true;
-                _log.Info("[BuiltInMCH] 已自動送出 /rsr off 以避免與內建機工循環衝突。");
+                if (_commands.ProcessCommand("/rsr off"))
+                    _log.Info("[BuiltInMCH] 已自動送出 /rsr off 以避免與內建機工循環衝突。");
+                else
+                    anyFailed = true;
             }
-            else
+            if (_commands.Commands.ContainsKey("/aestop"))
             {
-                _nextRsrDisableAttemptTick = now + RsrDisableRetryMs;
+                if (_commands.ProcessCommand("/aestop"))
+                    _log.Info("[BuiltInMCH] 已自動送出 /aestop 以避免與內建機工循環衝突。");
+                else
+                    anyFailed = true;
             }
         }
         catch (Exception ex)
         {
-            _nextRsrDisableAttemptTick = now + RsrDisableRetryMs;
-            _log.Warning(ex, "[BuiltInMCH] 送出 /rsr off 失敗。");
+            anyFailed = true;
+            _log.Warning(ex, "[BuiltInMCH] 關閉外部輸出插件失敗。");
         }
+
+        if (anyFailed)
+            _nextRsrDisableAttemptTick = now + RsrDisableRetryMs;
+        else
+            _rsrDisabledForSession = true;
     }
 
     private string SkillName(uint actionId) =>
@@ -637,27 +643,32 @@ internal sealed unsafe class DeepDungeonMachinistRotation : IDisposable
 
     private static readonly string[] SmartAoeModeLabels =
     [
-        "危險層智能 AOE（僅死宮 141–199 / 天宮 91–99 啟用智能檢測，其餘樓層自由 AOE）",
+        "按深宮推薦預設（死宮 141–199／天宮 91–99 啟用智能 AOE，其餘無限制 AOE）",
         "全程智能 AOE（所有樓層均檢測未進戰怪）",
         "純單體（強制禁用全部 AOE 技能）",
-        "強制允許 AOE（全程不檢測未進戰怪）"
+        "無限制 AOE（全程不檢測未進戰怪）"
     ];
 
     public void Draw()
     {
+        ImGui.TextColored(new Vector4(0.45f, 0.85f, 0.6f, 1f), "適用深宮：死者宮殿、天之御柱");
+        ImGui.Spacing();
+
         bool enabled = _configuration.BuiltInMachinistRotationEnabled;
-        bool changed = ImGui.Checkbox("啟用內建深宮機工循環", ref enabled);
+        bool changed = ImGui.Checkbox("啟用內建深宮機工循環##mchEnabled", ref enabled);
 
         int mode = (int)_configuration.MachinistSmartAoeMode;
         if (mode < 0 || mode >= SmartAoeModeLabels.Length) mode = 0;
-        if (ImGui.Combo("AOE 策略", ref mode, SmartAoeModeLabels, SmartAoeModeLabels.Length))
+        ImGui.SetNextItemWidth(MathF.Max(360f, ImGui.GetContentRegionAvail().X - 96f));
+        if (ImGui.Combo("AOE 策略##mchAoe", ref mode, SmartAoeModeLabels, SmartAoeModeLabels.Length))
         {
             _configuration.MachinistSmartAoeMode = (SmartAoeMode)mode;
             changed = true;
         }
 
         float buffer = _configuration.MachinistSmartAoeBuffer;
-        if (ImGui.SliderFloat("智能 AOE 安全緩衝距離 (m)", ref buffer, 0.5f, 5.0f, "%.1f m"))
+        ImGui.SetNextItemWidth(160f);
+        if (ImGui.SliderFloat("智能 AOE 安全緩衝距離 (m)##mchBuf", ref buffer, 0.5f, 5.0f, "%.1f m"))
         {
             _configuration.MachinistSmartAoeBuffer = float.IsFinite(buffer) ? Math.Clamp(buffer, 0.5f, 5.0f) : 2.0f;
             changed = true;
@@ -666,7 +677,7 @@ internal sealed unsafe class DeepDungeonMachinistRotation : IDisposable
             ImGui.SetTooltip("檢測目標周圍未進戰怪物時額外預留的安全半徑（默認 2.0m），防止巡邏怪走入 5m 圓形 / 25m 直線 / 12m 扇形範圍誤引。");
 
         bool autoDisableRsr = _configuration.MachinistAutoDisableRsr;
-        if (ImGui.Checkbox("啟動時自動執行 /rsr off 防止衝突", ref autoDisableRsr))
+        if (ImGui.Checkbox("啟動時自動停用外部輸出插件（/rsr off、/aestop）##mchExt", ref autoDisableRsr))
         {
             _configuration.MachinistAutoDisableRsr = autoDisableRsr;
             _rsrDisabledForSession = false;
@@ -674,7 +685,7 @@ internal sealed unsafe class DeepDungeonMachinistRotation : IDisposable
         }
 
         bool outsideFsd = _configuration.MachinistActiveOutsideFsdInDeepDungeon;
-        if (ImGui.Checkbox("深宮手動遊玩時也啟用（不限 FSD 運行中）", ref outsideFsd))
+        if (ImGui.Checkbox("深宮手動遊玩時也啟用（不限 FSD 運行中）##mchManual", ref outsideFsd))
         {
             _configuration.MachinistActiveOutsideFsdInDeepDungeon = outsideFsd;
             changed = true;

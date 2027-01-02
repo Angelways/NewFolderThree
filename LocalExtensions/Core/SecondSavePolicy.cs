@@ -7,6 +7,26 @@ public static class SecondSavePolicy
     public static int Target(FarmingPlan plan) => plan.EndFloor ??
         (plan.IsProgression ? plan.MaxFloor : plan.StartFloor + 9);
 
+    public static bool IsTargetPreserved(FarmingPlan plan, SaveSlotSnapshot slot)
+    {
+        if (slot.Empty || slot.FailedRun) return false;
+        int target = Target(plan);
+        if (target >= plan.MaxFloor && slot.CompletedRun) return true;
+        return slot.StartFloor > target && (slot.Enterable || slot.CompletedRun);
+    }
+
+    public static int ResolveSecondSaveStart(FarmingPlan plan, int target)
+    {
+        if (plan.ManagedContinuation && plan.IsProgression)
+        {
+            return FreeExplorationPolicy.NewSaveStarts(plan.DungeonId).Contains(plan.SecondSaveStart) &&
+                plan.SecondSaveStart + 9 <= target
+                ? plan.SecondSaveStart
+                : TaskContinuationPolicy.HighestStartAtOrBelow(plan.DungeonId, target);
+        }
+        return plan.StartFloor;
+    }
+
     public static SecondSaveAction Decide(FarmingPlan plan, SaveSlotSnapshot slot, out int start)
     {
         start = 0;
@@ -16,28 +36,18 @@ public static class SecondSavePolicy
         {
             if (!slot.Enterable || slot.StartFloor != 0 || slot.FailedRun || slot.CompletedRun)
                 return SecondSaveAction.Stop;
-            start = plan.StartFloor;
-            if (plan.ManagedContinuation && plan.IsProgression)
-            {
-                start = FreeExplorationPolicy.NewSaveStarts(plan.DungeonId).Contains(plan.SecondSaveStart) &&
-                    plan.SecondSaveStart + 9 <= target ? plan.SecondSaveStart :
-                    TaskContinuationPolicy.HighestStartAtOrBelow(plan.DungeonId, target);
-            }
-            return SecondSaveAction.Create;
+            start = ResolveSecondSaveStart(plan, target);
+            return start > 0 ? SecondSaveAction.Create : SecondSaveAction.Stop;
         }
         if (slot.RowFingerprint is not { Length: 64 } || string.IsNullOrWhiteSpace(slot.Identity) ||
             slot.StartFloor < 1 || slot.StartFloor > plan.MaxFloor + 1 || slot.CompletedRun && slot.FailedRun)
             return SecondSaveAction.Stop;
-        // StartFloor is the next playable floor. A failed attempt on the target floor is not a clear.
-        if (slot.CompletedRun || slot.StartFloor > target) return SecondSaveAction.Complete;
-        if (slot.FailedRun && !slot.Enterable)
-        {
-            start = TaskContinuationPolicy.HighestStartAtOrBelow(plan.DungeonId, target);
-            return start > 0 ? SecondSaveAction.Rebuild : SecondSaveAction.Stop;
-        }
-        if (!slot.Enterable || slot.FailedRun || slot.StartFloor % 10 != 1) return SecondSaveAction.Stop;
-        start = slot.StartFloor;
-        return SecondSaveAction.Resume;
+        // StartFloor is the next playable floor. Keep the slot untouched if it already holds a completed target save.
+        if (IsTargetPreserved(plan, slot)) return SecondSaveAction.Complete;
+        // Any other occupied save (earlier floor, failed run, different job/progress) is cleared first,
+        // then rebuilt fresh from the configured starting floor until reaching target.
+        start = ResolveSecondSaveStart(plan, target);
+        return start > 0 ? SecondSaveAction.Rebuild : SecondSaveAction.Stop;
     }
 
     public static bool CanRebuild(FarmingPlan plan, SaveSlotSnapshot expected, IReadOnlyList<SaveSlotSnapshot> rows) =>

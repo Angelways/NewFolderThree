@@ -1,9 +1,12 @@
 using System.Net.Http;
 using System.Numerics;
-using Dalamud.Interface.Windowing;
 using Dalamud.Bindings.ImGui;
+using Dalamud.Interface.Windowing;
 using Dalamud.Utility;
 using DeepDungeon.Fsd.Dalamud;
+using DeepDungeon.Fsd.Runtime;
+using Gameplay.Dalamud.World;
+using NewFolderThree.UI;
 
 namespace NewFolderThree;
 
@@ -11,193 +14,405 @@ internal sealed class FsdWindow : Window
 {
     private const string BeginnerGuideUrl = "https://github.com/Angelways/DalamudPlugins/blob/main/Docx/NewFolderThree%E4%BD%BF%E7%94%A8%E6%95%99%E7%A8%8B.md";
 
+    private static readonly string[] MainTabLabels =
+    [
+        "⚔ FSD",
+        "◈ 樓層探索圖",
+        "✦ 內建循環",
+        "» 深宮移速",
+        "▣ 可續存檔",
+        "? 說明",
+    ];
+
+    private static readonly string[] RotationJobLabels =
+    [
+        "機工士（死宮／天宮）",
+        "黑魔法師（正統／朝聖）",
+    ];
+
+    // Strict chronological order: 死者宮殿 → 天之御柱 → 正統優雷卡 → 朝聖交錯路
+    private static readonly (uint DungeonId, string Label, string ShortLabel)[] SpeedDungeons =
+    [
+        (1u, "死者宮殿", "死宮"),
+        (2u, "天之御柱", "天宮"),
+        (3u, "正統優雷卡", "正統優雷卡"),
+        (4u, "朝聖交錯路", "朝聖"),
+    ];
+
+    private static readonly string[] SpeedDungeonLabels =
+    [
+        "死者宮殿",
+        "天之御柱",
+        "正統優雷卡",
+        "朝聖交錯路",
+    ];
+
     private readonly FsdApplication _application;
     private readonly YAxisAdjustController _yAxis;
-    private readonly CombatRecovery _combatRecovery;
     private readonly DeepDungeonMachinistRotation _machinistRotation;
+    private readonly DeepDungeonBlackMageRotation _blackMageRotation;
     private readonly AutoFoodController _autoFood;
     private readonly ReconnectController _reconnect;
     private readonly Configuration _configuration;
     private readonly DeepDungeonSpeedController _potdSpeed;
     private readonly DeepDungeonMovementController _movement;
+    private readonly PixelFonts _fonts;
+    private readonly PixelTheme _theme;
+    private readonly string _hostVersion;
+    private readonly Action _onSwitchToCompact;
+
+    private IDisposable? _activeFontScope;
+    private PixelTheme.StyleScope? _activeStyleScope;
+
+    private int _activeMainTab;
+    private int _activeRotationTab;
+    private int _activeSpeedTab;
+
     private volatile bool _communityConnected;
     private int _probeInFlight;
     private long _nextProbeTick;
     private string? _tutorialOpenError;
 
-    public FsdWindow(FsdApplication application, YAxisAdjustController yAxis,
-        CombatRecovery combatRecovery, DeepDungeonMachinistRotation machinistRotation,
-        AutoFoodController autoFood, ReconnectController reconnect,
-        Configuration configuration, DeepDungeonSpeedController potdSpeed, DeepDungeonMovementController movement)
-        : base($"你是壞孩子###{ProductIdentity.InternalName}")
+    public FsdWindow(
+        FsdApplication application,
+        YAxisAdjustController yAxis,
+        DeepDungeonMachinistRotation machinistRotation,
+        DeepDungeonBlackMageRotation blackMageRotation,
+        AutoFoodController autoFood,
+        ReconnectController reconnect,
+        Configuration configuration,
+        DeepDungeonSpeedController potdSpeed,
+        DeepDungeonMovementController movement,
+        PixelFonts fonts,
+        PixelTheme theme,
+        string hostVersion,
+        Action onSwitchToCompact)
+        : base($"NewFolderThree###{ProductIdentity.InternalName}", ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoScrollbar)
     {
         _application = application ?? throw new ArgumentNullException(nameof(application));
         _yAxis = yAxis ?? throw new ArgumentNullException(nameof(yAxis));
-        _combatRecovery = combatRecovery;
         _machinistRotation = machinistRotation ?? throw new ArgumentNullException(nameof(machinistRotation));
+        _blackMageRotation = blackMageRotation ?? throw new ArgumentNullException(nameof(blackMageRotation));
         _autoFood = autoFood ?? throw new ArgumentNullException(nameof(autoFood));
         _reconnect = reconnect;
         _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
         _potdSpeed = potdSpeed ?? throw new ArgumentNullException(nameof(potdSpeed));
         _movement = movement;
+        _fonts = fonts ?? throw new ArgumentNullException(nameof(fonts));
+        _theme = theme ?? throw new ArgumentNullException(nameof(theme));
+        _hostVersion = hostVersion;
+        _onSwitchToCompact = onSwitchToCompact ?? throw new ArgumentNullException(nameof(onSwitchToCompact));
+
+        SizeConstraints = new WindowSizeConstraints
+        {
+            MinimumSize = new Vector2(760f, 500f),
+            MaximumSize = new Vector2(2200f, 1600f),
+        };
+        Size = new Vector2(920f, 690f);
+        SizeCondition = ImGuiCond.FirstUseEver;
+    }
+
+    public override void PreDraw()
+    {
+        _activeFontScope = _fonts.Push(PixelFontTier.Body);
+        _activeStyleScope = _theme.PushStyleScope();
+    }
+
+    public override void PostDraw()
+    {
+        _activeStyleScope?.Dispose();
+        _activeStyleScope = null;
+        _activeFontScope?.Dispose();
+        _activeFontScope = null;
     }
 
     public override void Draw()
     {
-        if (!ImGui.BeginTabBar("##FsdHostTabs"))
+        _theme.DrawWindowChrome();
+
+        string navLabel = VNav.ActiveProvider switch
+        {
+            NavProviderKind.Navex => "Navex",
+            NavProviderKind.MappingTheRealm => "MappingTheRealm",
+            NavProviderKind.VNavmesh => "vnavmesh",
+            _ => "無",
+        };
+
+        string subtitle = BuildHeaderSubtitle();
+        _theme.DrawHeader(_fonts, $"v{_hostVersion}", _application.IsRunActive, navLabel, subtitle, out bool toggleCompact, out bool closeClicked);
+        if (closeClicked)
+            IsOpen = false;
+        if (toggleCompact)
+        {
+            _onSwitchToCompact();
+            _theme.DrawWindowFrameOverlay();
             return;
-
-        if (ImGui.BeginTabItem("說明"))
-        {
-            DrawTutorialButton();
-            ImGui.Spacing();
-            ImGui.Separator();
-            ImGui.Spacing();
-            _application.DrawCompanionSettings();
-            ImGui.Spacing();
-            ImGui.Separator();
-            ImGui.Spacing();
-            ImGui.TextWrapped("它也許可以幫助你挖到一些寶藏並成為死靈術士.");
-            ImGui.TextWrapped("請啟用輸出外掛的非戰鬥時對選中目標主動攻擊.");
-            ImGui.TextWrapped("非妖宮建議關閉輸出插件的 AoE 避免引到輕鬆置你於死地的怪.");
-            ImGui.TextWrapped("請關閉任意其他外掛的");
-            ImGui.BulletText("目標選擇.");
-            ImGui.BulletText("攻擊未選中的目標.");
-            ImGui.BulletText("移動速度修正.");
-            ImGui.BulletText("自動躲避, 如 Bossmod Reborn.");
-            ImGui.Spacing();
-            ImGui.TextWrapped("死靈術士需要強強 PC, 請勿制限低幀.");
-            ImGui.Spacing();
-            ImGui.Separator();
-            ImGui.Spacing();
-            DrawTelemetryDisclosure();
-            ImGui.EndTabItem();
         }
 
-        if (ImGui.BeginTabItem("FSD"))
-        {
-            if (_reconnect.Status is { } status)
-                ImGui.TextWrapped(status);
-            if (_reconnect.IsPending && ImGui.Button("取消重連並停止 FSD"))
-                _reconnect.Cancel();
-            bool reconnecting = _reconnect.IsPending;
-            ImGui.BeginDisabled(reconnecting);
-            _application.DrawDeepDungeonFormalPanel();
-            ImGui.Separator();
-            ImGui.Text("通用輔助");
-            _application.DrawGeneralAssistantSettings();
-            _autoFood.Draw();
-            _yAxis.DrawSettings();
-            ImGui.EndDisabled();
-            ImGui.EndTabItem();
-        }
+        PixelTheme.DrawPixelTabBar("##FsdPixelTabs", ref _activeMainTab, MainTabLabels);
 
-        if (ImGui.BeginTabItem("深宮移速"))
-        {
-            DrawPotdSpeedSettings();
-            ImGui.EndTabItem();
-        }
+        // Pinned global FSD action bar: visible on every tab and unaffected by page scrolling
+        ImGui.BeginDisabled(_reconnect.IsPending);
+        _application.DrawFsdActionBar(
+            onOpenFloorMap: () => _activeMainTab = _activeMainTab == 1 ? 0 : 1,
+            floorMapActive: _activeMainTab == 1);
+        ImGui.EndDisabled();
+        PixelTheme.DrawPixelSeparator();
 
-        if (ImGui.BeginTabItem("內建機工循環"))
+        // Scrollable content body beneath pinned pixel header, tab bar & action bar
+        ImGui.PushStyleColor(ImGuiCol.ChildBg, Vector4.Zero);
+        ImGui.PushStyleVar(ImGuiStyleVar.ChildBorderSize, 0f);
+        if (ImGui.BeginChild("##FsdPixelContentScroll", new Vector2(0f, -4f), false))
         {
-            _machinistRotation.Draw();
-            ImGui.EndTabItem();
+            switch (_activeMainTab)
+            {
+                case 0:
+                    DrawFsdTab();
+                    break;
+                case 1:
+                    DrawFloorMapTab();
+                    break;
+                case 2:
+                    DrawBuiltInRotationTab();
+                    break;
+                case 3:
+                    DrawPotdSpeedSettings();
+                    break;
+                case 4:
+                    DrawSavesTab();
+                    break;
+                default:
+                    DrawHelpTab();
+                    break;
+            }
         }
+        ImGui.EndChild();
+        ImGui.PopStyleVar();
+        ImGui.PopStyleColor();
 
-        if (ImGui.BeginTabItem("自動嘗試恢復戰鬥循環"))
-        {
-            _combatRecovery.Draw();
-            ImGui.EndTabItem();
-        }
-
-        if (ImGui.BeginTabItem("目前可以自動繼續的存檔"))
-        {
-            _application.DrawProgressionSaves();
-            ImGui.EndTabItem();
-        }
-
-        ImGui.EndTabBar();
+        _theme.DrawWindowFrameOverlay();
     }
 
-    private static readonly (uint DungeonId, string Label, string ShortLabel)[] SpeedDungeons =
-    [
-        (4u, "朝聖交錯路", "朝聖"),
-        (1u, "死者宮殿", "死宮"),
-        (2u, "天之御柱", "天宮"),
-        (3u, "正統優雷卡", "正統優雷卡")
-    ];
+    private string BuildHeaderSubtitle()
+    {
+        var dd = _application.CurrentDeepDungeonState;
+        if (dd.IsValid && dd.Floor > 0)
+        {
+            string dungeonName = dd.DungeonId switch
+            {
+                1u => "死者宮殿",
+                2u => "天之御柱",
+                3u => "正統優雷卡",
+                4u => "朝聖交錯路",
+                _ => "深層迷宮",
+            };
+            return $"{dungeonName} · F{dd.Floor}";
+        }
+        var (selDungeon, selMode) = _application.GetSelectedDungeonSummary();
+        return $"{selDungeon} · {selMode}";
+    }
+
+    private void DrawFsdTab()
+    {
+        if (_reconnect.Status is { } status || _reconnect.IsPending)
+        {
+            if (PixelTheme.BeginPixelCard("##reconnectCard", _fonts, "重連狀態"))
+            {
+                if (_reconnect.Status is { } reconnectStatus)
+                    ImGui.TextWrapped(reconnectStatus);
+                if (_reconnect.IsPending && PixelTheme.DrawPixelButton("##cancelReconnect", "■ 取消重連並停止 FSD", PixelButtonVariant.Stop))
+                    _reconnect.Cancel();
+            }
+            PixelTheme.EndPixelCard();
+        }
+
+        bool reconnecting = _reconnect.IsPending;
+        ImGui.BeginDisabled(reconnecting);
+
+        // V3 Balanced 2-Column Split (Left 7/12: Dungeon/Mode/FSD Options | Right 5/12: Complete General Assistant)
+        if (ImGui.BeginTable("##fsdV3TwoCol", 2, ImGuiTableFlags.SizingStretchProp))
+        {
+            ImGui.TableSetupColumn("##fsdLeftCol", ImGuiTableColumnFlags.WidthStretch, 0.58f);
+            ImGui.TableSetupColumn("##fsdRightCol", ImGuiTableColumnFlags.WidthStretch, 0.42f);
+            ImGui.TableNextRow();
+
+            ImGui.TableSetColumnIndex(0);
+            if (PixelTheme.BeginPixelCard("##fsdControlCard", _fonts, "深宮主控與攻略模式"))
+            {
+                _application.DrawFsdControlColumn();
+            }
+            PixelTheme.EndPixelCard();
+
+            ImGui.TableSetColumnIndex(1);
+            if (PixelTheme.BeginPixelCard("##fsdGeneralAssistCard", _fonts, "通用輔助"))
+            {
+                _application.DrawGeneralAssistantSettings();
+                PixelTheme.DrawPixelSeparator();
+                _autoFood.Draw();
+                PixelTheme.DrawPixelSeparator();
+                _yAxis.DrawSettings();
+            }
+            PixelTheme.EndPixelCard();
+
+            ImGui.EndTable();
+        }
+
+        ImGui.EndDisabled();
+    }
+
+    private void DrawFloorMapTab()
+    {
+        if (PixelTheme.BeginPixelCard("##floorExplorationCard", _fonts))
+        {
+            _application.DrawFloorExplorationTab();
+        }
+        PixelTheme.EndPixelCard();
+    }
+
+    private void DrawBuiltInRotationTab()
+    {
+        PixelTheme.DrawPixelTabBar("##builtInRotationPixelTabs", ref _activeRotationTab, RotationJobLabels, compact: true);
+
+        if (PixelTheme.BeginPixelCard("##rotationDetailCard", _fonts, _activeRotationTab == 0 ? "機工士內建循環" : "黑魔法師內建循環"))
+        {
+            if (_activeRotationTab == 0)
+                _machinistRotation.Draw();
+            else
+                _blackMageRotation.Draw();
+
+            PixelTheme.DrawPixelSeparator();
+            using (_fonts.Push(PixelFontTier.Small))
+            {
+                ImGui.PushStyleColor(ImGuiCol.Text, PixelTheme.TextMuted);
+                ImGui.TextWrapped("內建守護：FSD 運行期間預設啟用戰鬥循環卡頓自動恢復（戰鬥中 10 秒未施放 GCD 或首領層 30 秒未開戰時自動嘗試恢復輸出）。");
+                ImGui.PopStyleColor();
+            }
+        }
+        PixelTheme.EndPixelCard();
+    }
 
     private void DrawPotdSpeedSettings()
     {
-        if (ImGui.BeginTabBar("##deepDungeonSpeedTabs"))
+        PixelTheme.DrawPixelTabBar("##speedDungeonPixelTabs", ref _activeSpeedTab, SpeedDungeonLabels, compact: true);
+        if (_activeSpeedTab < 0 || _activeSpeedTab >= SpeedDungeons.Length)
+            _activeSpeedTab = 0;
+
+        var (dungeonId, label, _) = SpeedDungeons[_activeSpeedTab];
+        if (PixelTheme.BeginPixelCard("##speedConfigCard", _fonts, $"{label} · 移速設定"))
         {
-            foreach (var (dungeonId, label, _) in SpeedDungeons)
+            var profile = _configuration.GetSpeedProfile(dungeonId);
+            bool enabled = profile.Enabled;
+            bool changed = ImGui.Checkbox($"啟用移速調整##speedEn_{dungeonId}", ref enabled);
+
+            float addition = profile.SpeedAddition;
+            ImGui.SetNextItemWidth(280f);
+            changed |= ImGui.SliderFloat($"移速倍率增量##speedAdd_{dungeonId}", ref addition, 0f, 5f, "%.2f");
+
+            bool maxAcceleration = profile.MaxAcceleration;
+            changed |= ImGui.Checkbox($"最大加速度##speedAcc_{dungeonId}", ref maxAcceleration);
+
+            if (changed)
             {
-                if (!ImGui.BeginTabItem($"{label}##speedTab_{dungeonId}"))
-                    continue;
-
-                var profile = _configuration.GetSpeedProfile(dungeonId);
-                bool enabled = profile.Enabled;
-                bool changed = ImGui.Checkbox($"啟用移速調整##speedEn_{dungeonId}", ref enabled);
-
-                float addition = profile.SpeedAddition;
-                changed |= ImGui.SliderFloat($"移速倍率增量##speedAdd_{dungeonId}", ref addition, 0f, 5f, "%.2f");
-
-                bool maxAcceleration = profile.MaxAcceleration;
-                changed |= ImGui.Checkbox($"最大加速度##speedAcc_{dungeonId}", ref maxAcceleration);
-
-                if (changed)
-                {
-                    profile.Enabled = enabled;
-                    profile.SpeedAddition = float.IsFinite(addition)
-                        ? Math.Clamp(addition, 0f, 5f)
-                        : 0f;
-                    profile.MaxAcceleration = maxAcceleration;
-                    _configuration.SavePluginConfig();
-                }
-
-                ImGui.EndTabItem();
+                profile.Enabled = enabled;
+                profile.SpeedAddition = float.IsFinite(addition)
+                    ? Math.Clamp(addition, 0f, 5f)
+                    : 0f;
+                profile.MaxAcceleration = maxAcceleration;
+                _configuration.SavePluginConfig();
             }
-            ImGui.EndTabBar();
-        }
 
-        var summary = string.Join(" | ", SpeedDungeons.Select(d =>
-        {
-            var p = _configuration.GetSpeedProfile(d.DungeonId);
-            return $"{d.ShortLabel}：{(p.Enabled ? $"+{p.SpeedAddition:F2}{(p.MaxAcceleration ? "/急加速" : "")}" : "關")}";
-        }));
-        ImGui.TextDisabled($"各深宮獨立配置：{summary}");
+            PixelTheme.DrawPixelSeparator();
 
-        ImGui.Separator();
-        ImGui.TextWrapped("本移速調整適用於全部四個深層迷宮且各自獨立儲存配置：死者宮殿於非首領層與 200 層生效，天之御柱於非首領層（整十層除外）生效；正統優雷卡與朝聖交錯路於所有樓層（含首領層）均生效。");
-        ImGui.Separator();
-        ImGui.TextWrapped("同時，本插件會在特定的層數阻止某些危險技能的釋放。");
-        if (_potdSpeed.Status is { Length: > 0 } status)
-        {
-            ImGui.Separator();
-            ImGui.TextWrapped(status);
-        }
+            var summary = string.Join(" | ", SpeedDungeons.Select(d =>
+            {
+                var p = _configuration.GetSpeedProfile(d.DungeonId);
+                return $"{d.ShortLabel}：{(p.Enabled ? $"+{p.SpeedAddition:F2}{(p.MaxAcceleration ? "/急加速" : "")}" : "關")}";
+            }));
+            using (_fonts.Push(PixelFontTier.Small))
+            {
+                ImGui.TextColored(PixelTheme.GoldMain, $"各深宮獨立配置：{summary}");
+                ImGui.Spacing();
+                ImGui.PushStyleColor(ImGuiCol.Text, PixelTheme.TextMuted);
+                ImGui.TextWrapped("本移速調整適用於全部四個深層迷宮且各自獨立儲存配置：死者宮殿於非首領層與 200 層生效，天之御柱於非首領層（整十層除外）生效；正統優雷卡與朝聖交錯路於所有樓層（含首領層）均生效。");
+                ImGui.TextWrapped("同時，本插件會在特定的層數阻止某些危險技能的釋放。");
+                ImGui.PopStyleColor();
+            }
 
-        ImGui.Separator();
-        bool preventKnockback = _configuration.PtKnockbackPreventionEnabled;
-        bool forceMove = _configuration.DeepDungeonForceMoveEnabled;
-        bool movementChanged = ImGui.Checkbox("防擊退（妖宮 71–99 層）", ref preventKnockback);
-        if (!_movement.KnockbackAvailable)
-            ImGui.TextUnformatted("防擊退目前無法使用。");
-        movementChanged |= ImGui.Checkbox("強制移動（正統優雷卡除外）", ref forceMove);
-        if (!_movement.ForceMoveAvailable)
-            ImGui.TextUnformatted("強制移動目前無法使用。");
-        if (movementChanged)
-        {
-            _configuration.PtKnockbackPreventionEnabled = preventKnockback;
-            _configuration.DeepDungeonForceMoveEnabled = forceMove;
-            _configuration.SavePluginConfig();
+            if (_potdSpeed.Status is { Length: > 0 } status)
+            {
+                PixelTheme.DrawPixelSeparator();
+                ImGui.TextWrapped(status);
+            }
         }
+        PixelTheme.EndPixelCard();
+
+        if (PixelTheme.BeginPixelCard("##movementSafetyCard", _fonts, "移動輔助與防擊退"))
+        {
+            bool preventKnockback = _configuration.PtKnockbackPreventionEnabled;
+            bool forceMove = _configuration.DeepDungeonForceMoveEnabled;
+            bool movementChanged = ImGui.Checkbox("防擊退（妖宮 71–99 層）", ref preventKnockback);
+            if (!_movement.KnockbackAvailable)
+                ImGui.TextColored(PixelTheme.TextMuted, "防擊退目前無法使用。");
+            movementChanged |= ImGui.Checkbox("強制移動（正統優雷卡除外）", ref forceMove);
+            if (!_movement.ForceMoveAvailable)
+                ImGui.TextColored(PixelTheme.TextMuted, "強制移動目前無法使用。");
+            if (movementChanged)
+            {
+                _configuration.PtKnockbackPreventionEnabled = preventKnockback;
+                _configuration.DeepDungeonForceMoveEnabled = forceMove;
+                _configuration.SavePluginConfig();
+            }
+        }
+        PixelTheme.EndPixelCard();
+    }
+
+    private void DrawSavesTab()
+    {
+        if (PixelTheme.BeginPixelCard("##progressionSavesCard", _fonts, "目前可以自動繼續的存檔"))
+        {
+            _application.DrawProgressionSaves();
+        }
+        PixelTheme.EndPixelCard();
+    }
+
+    private void DrawHelpTab()
+    {
+        if (PixelTheme.BeginPixelCard("##helpGuideCard", _fonts, "新手教程與使用須知"))
+        {
+            DrawTutorialButton();
+            PixelTheme.DrawPixelSeparator();
+            _application.DrawCompanionSettings();
+            PixelTheme.DrawPixelSeparator();
+            DrawHelpBullet("前置插件：Navex／MappingTheRealm／vnavmesh 任一導航插件。");
+            DrawHelpBullet("本插件已內建了機工士（適用於死者宮殿與天之御柱）與黑魔法師（適用於正統優雷卡與朝聖交錯路）自動循環，無需啟用其他自動循環插件。");
+            DrawHelpBullet("請關閉其他插件的任何目標選擇、移速修改、自動躲避等功能（如 Bossmod Reborn）。");
+            DrawHelpBullet("死靈術士需要強強 PC，請勿限制低幀。", PixelTheme.GoldMain);
+        }
+        PixelTheme.EndPixelCard();
+
+        if (PixelTheme.BeginPixelCard("##helpTelemetryCard", _fonts, "社群共創詳細地圖服務"))
+        {
+            DrawTelemetryDisclosure();
+        }
+        PixelTheme.EndPixelCard();
+    }
+
+    private static void DrawHelpBullet(string text, Vector4? color = null)
+    {
+        if (color.HasValue)
+            ImGui.PushStyleColor(ImGuiCol.Text, color.Value);
+        ImGui.TextUnformatted("•");
+        ImGui.SameLine(0f, 6f);
+        ImGui.BeginGroup();
+        ImGui.TextWrapped(text);
+        ImGui.EndGroup();
+        if (color.HasValue)
+            ImGui.PopStyleColor();
     }
 
     private void DrawTutorialButton()
     {
-        if (ImGui.Button("打開新手教程"))
+        if (PixelTheme.DrawPixelButton("##openTutorialBtn", "▶ 打開新手教程 ↗", PixelButtonVariant.Amber))
         {
             try
             {
@@ -220,7 +435,6 @@ internal sealed class FsdWindow : Window
 
     private void DrawTelemetryDisclosure()
     {
-        ImGui.Text("社群共創詳細地圖服務");
         bool telemetryEnabled = _configuration.CommunityTelemetryEnabled;
         if (ImGui.Checkbox("啟用社群共創詳細地圖服務", ref telemetryEnabled))
         {
@@ -229,15 +443,7 @@ internal sealed class FsdWindow : Window
             {
                 _communityConnected = false;
                 _nextProbeTick = 0;
-                if (_configuration.Fsd.UseDetailedMap)
-                {
-                    _configuration.Fsd.UseDetailedMap = false;
-                    _configuration.Save(_configuration.Fsd);
-                }
-                else
-                {
-                    _configuration.SavePluginConfig();
-                }
+                _configuration.SavePluginConfig();
             }
             else
             {
@@ -246,12 +452,12 @@ internal sealed class FsdWindow : Window
             }
         }
         ImGui.SameLine();
-        ImGui.TextDisabled("(?)");
+        ImGui.TextColored(PixelTheme.GoldMain, "(?)");
         if (ImGui.IsItemHovered())
         {
             ImGui.BeginTooltip();
             ImGui.PushTextWrapPos(ImGui.GetFontSize() * 28f);
-            ImGui.TextUnformatted("啟用時將以隨機匿名識別碼上傳不含角色、帳號或伺服器資訊的深宮地圖證據；取消勾選即立即停用並同時關閉「使用詳細地圖」。");
+            ImGui.TextUnformatted("啟用時將以隨機匿名識別碼上傳不含角色、帳號或伺服器資訊的正統優雷卡（EO）深宮地圖證據；朝聖交錯路（PT）詳細地圖已封板內建，不受此開關影響。");
             ImGui.PopTextWrapPos();
             ImGui.EndTooltip();
         }
@@ -267,12 +473,11 @@ internal sealed class FsdWindow : Window
         else
             _communityConnected = false;
 
-        ImGui.TextUnformatted("狀態：");
-        ImGui.SameLine(0f, 0f);
+        ImGui.Spacing();
         if (_communityConnected)
-            ImGui.TextColored(new Vector4(0.35f, 0.85f, 0.55f, 1f), "已連接");
+            PixelTheme.DrawInlineBadge("● 已連接", PixelTheme.RunBadgeBg, PixelTheme.EmeraldTop, PixelTheme.RunBadgeText);
         else
-            ImGui.TextDisabled("未連接");
+            PixelTheme.DrawInlineBadge("○ 未連接", PixelTheme.StoneBg, PixelTheme.StoneTop, PixelTheme.TextMuted);
     }
 
     private void TriggerCommunityHealthProbe(NewFolder3BuildCapabilities capabilities)
@@ -320,5 +525,4 @@ internal sealed class FsdWindow : Window
             }
         });
     }
-
 }

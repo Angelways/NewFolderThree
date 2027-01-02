@@ -227,11 +227,23 @@ internal sealed class FloorSurveyController : IDisposable
     			snapshot,
     			out exactHoardEvidenceFromBanded);
     	bool exactIndicatorAvailable = exactIndicatorPosition.HasValue;
+    	int floorSetStart = _floor > 0 ? ((_floor - 1) / 10) * 10 + 1 : 0;
+    	bool scenarioFinalized =
+    		(DetailedMapScenarioCatalog.TryGetByKey(_ctx.DetailedMap.ScenarioKey, out var activeScenario) &&
+    		 activeScenario.IsFinalized) ||
+    		(DetailedMapScenarioCatalog.TryGetByScope(
+    			_dungeonId,
+    			Service.ClientState.TerritoryType,
+    			floorSetStart,
+    			_floor,
+    			out var scopeScenario) &&
+    		 scopeScenario.IsFinalized);
     	bool acceptedIncomingEdgeKnown =
-    		exactIndicatorPosition.HasValue &&
+    		scenarioFinalized ||
+    		(exactIndicatorPosition.HasValue &&
     		HasAcceptedIncomingEdge(
     			dd,
-    			exactIndicatorPosition.Value);
+    			exactIndicatorPosition.Value));
     	var decision = SightResearchPolicy.Decide(new SightResearchSnapshot(
     		StableFloor: _isNormal && _floor == dd->Floor && _dungeonId == dd->DeepDungeonId,
     		IntuitionResolution: intuitionResolution,

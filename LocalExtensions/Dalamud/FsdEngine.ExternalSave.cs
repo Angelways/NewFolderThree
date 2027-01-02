@@ -27,6 +27,8 @@ internal partial class FsdEngine
             _externalSelected = null;
             _externalSlots = [];
             _farmingError = null;
+            if (_useExternalSave && DeepDungeonUi.IsAddonVisible("DeepDungeonSaveData"))
+                RefreshExternalSaveList();
         }
         if (_useExternalSave)
         {
@@ -39,20 +41,7 @@ internal partial class FsdEngine
             };
             ImGui.TextWrapped($"請先打開挑戰「{dungeonName}」的存檔面板，再點擊「讀取原生存檔列表」讀取資料並選擇槽位。按所選模式續打；保檔與重開規則由下方選項決定。");
             if (ImGui.Button("讀取原生存檔列表"))
-            {
-                _externalSelected = null;
-                _externalSlots = [];
-                uint dungeon = _configuration.Farming.DungeonId;
-                if (TryReadExternalSaveList(dungeon, out var slots, out var error))
-                {
-                    _externalSlots = slots.ToArray();
-                    _externalDungeon = dungeon;
-                    _externalCharacter = Service.PlayerState.ContentId;
-                    _externalJob = Service.LocalPlayer?.ClassJob.RowId ?? 0;
-                    _farmingError = null;
-                }
-                else _farmingError = error;
-            }
+                RefreshExternalSaveList();
             foreach (var slot in _externalSlots)
             {
                 bool usable = !slot.Empty && slot.Enterable && slot.Index is 0 or 1;
@@ -65,6 +54,27 @@ internal partial class FsdEngine
             ImGui.TextWrapped("出現原生風險提示時，請閱讀並手動決定；插件不自動確認未知對話。");
         }
         ImGui.EndDisabled();
+    }
+
+    internal bool RefreshExternalSaveList()
+    {
+        _externalSelected = null;
+        _externalSlots = [];
+        uint dungeon = _configuration.Farming.DungeonId;
+        if (TryReadExternalSaveList(dungeon, out var slots, out var error))
+        {
+            _externalSlots = slots.ToArray();
+            _externalDungeon = dungeon;
+            _externalCharacter = Service.PlayerState.ContentId;
+            _externalJob = Service.LocalPlayer?.ClassJob.RowId ?? 0;
+            var usable = _externalSlots.Where(s => !s.Empty && s.Enterable && s.Index is 0 or 1).ToArray();
+            if (usable.Length == 1)
+                _externalSelected = usable[0];
+            _farmingError = null;
+            return true;
+        }
+        _farmingError = error;
+        return false;
     }
 
     private bool TryReadExternalSaveList(uint dungeon, out IReadOnlyList<SaveSlotSnapshot> slots, out string error)
@@ -90,6 +100,16 @@ internal partial class FsdEngine
         }
     }
 
+    private bool TryValidateExternalSaveForStart(uint dungeon, SaveSlotSnapshot selected, out string error)
+    {
+        if (TryReadExternalSaveList(dungeon, out var fresh, out _))
+            return ExternalSavePolicy.TryValidate(selected, fresh, dungeon, out error);
+        if (_externalSlots.Length == 2)
+            return ExternalSavePolicy.TryValidate(selected, _externalSlots, dungeon, out error);
+        error = "請先打開對應地宮的存檔面板並點擊「讀取原生存檔列表」選擇存檔。";
+        return false;
+    }
+
     private FsdControlResult StartExternalSave(FsdStartRequest request, uint dungeon)
     {
         if (request.StopAfterFloor.HasValue || request.DiagnosticStartFloor.HasValue || request.ResumeSlot.HasValue ||
@@ -101,8 +121,7 @@ internal partial class FsdEngine
             return new(false, "地宮、角色、職業或選檔已變更；請重新讀取並選擇存檔。");
         if (dungeon is 1 or 2 && _externalJob is not (23 or 31 or 38))
             return new(false, "死宮／天宮須使用機工士、吟遊詩人或舞者。");
-        if (!TryReadExternalSaveList(dungeon, out var fresh, out var error) ||
-            !ExternalSavePolicy.TryValidate(selected, fresh, dungeon, out error)) return new(false, error);
+        if (!TryValidateExternalSaveForStart(dungeon, selected, out var error)) return new(false, error);
         if (!TryCreateContinuationPlan(dungeon, selected.StartFloor, _externalCharacter, _externalJob,
                 out var plan, out error)) return new(false, error);
         return StartModeContinuation(plan!, selected);

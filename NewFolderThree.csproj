@@ -4,7 +4,7 @@
   <PropertyGroup>
     <AssemblyName>NewFolderThree</AssemblyName>
     <RootNamespace>NewFolderThree</RootNamespace>
-    <Version>1.6.4.0</Version>
+    <Version>1.7.0.0</Version>
     <Description>Standalone Deep Dungeon FSD host.</Description>
     <IsPackable>false</IsPackable>
     <TargetFramework>net10.0-windows</TargetFramework>
@@ -24,6 +24,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="*.cs" />
+    <Compile Include="UI\*.cs" />
     <Compile Remove="OfficialBuildProfile.g.cs;*AntiResell*.cs" Condition="'$(PublicTestBuild)' == 'true'" />
     <Compile Include="$(TestBuildProfilePath)" Link="TestBuildProfile.g.cs"
              Condition="'$(PublicTestBuild)' == 'true' and '$(TestBuildProfilePath)' != ''" />
@@ -45,6 +46,9 @@
     <Reference Include="Newtonsoft.Json"><HintPath>$(DalamudLibPath)\Newtonsoft.Json.dll</HintPath><Private>False</Private></Reference>
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Resources\NewFolderThreeLogo.png" LogicalName="NewFolderThree.Resources.NewFolderThreeLogo.png" />
+    <None Include="Resources\Fonts\HarmonyOS_Sans_SC_Regular.ttf" TargetPath="Fonts\HarmonyOS_Sans_SC_Regular.ttf" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Resources\Fonts\HarmonyOS_Sans_SC_Bold.ttf" TargetPath="Fonts\HarmonyOS_Sans_SC_Bold.ttf" CopyToOutputDirectory="PreserveNewest" />
     <None Include="NewFolderThree.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="icon.png" TargetPath="images\icon.png" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

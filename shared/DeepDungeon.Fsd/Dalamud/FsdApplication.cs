@@ -238,6 +238,13 @@ public sealed partial class FsdApplication : IFsdApplication
 
     public void DrawProgressionSaves() { ThrowIfDisposed(); _module.DrawProgressionSaves(); }
     public void DrawDeepDungeonFormalPanel() { ThrowIfDisposed(); _module.DrawDeepDungeonFormalPanel(); }
+    public void DrawFsdActionBar(Action? onOpenFloorMap = null, bool floorMapActive = false) { ThrowIfDisposed(); _module.DrawFsdActionBar(onOpenFloorMap, floorMapActive); }
+    public CompactUiSnapshot GetCompactUiSnapshot() { ThrowIfDisposed(); return _module.GetCompactUiSnapshot(); }
+    public void DrawCompactActionControls() { ThrowIfDisposed(); _module.DrawCompactActionControls(); }
+    public void DrawCompactMiniMap() { ThrowIfDisposed(); _module.DrawCompactMiniMap(); }
+    public void DrawFsdControlColumn() { ThrowIfDisposed(); _module.DrawFsdControlColumn(); }
+    public void DrawFloorExplorationTab() { ThrowIfDisposed(); _module.DrawFloorExplorationTab(); }
+    public (string DungeonName, string ModeName) GetSelectedDungeonSummary() { ThrowIfDisposed(); return _module.GetSelectedDungeonSummary(); }
     public void DrawGeneralAssistantSettings() { ThrowIfDisposed(); _module.DrawGeneralAssistantSettings(); }
     public void DrawCompanionSettings() { ThrowIfDisposed(); _module.DrawCompanionSettings(); }
     public void DrawDeepDungeonDebugPanel()

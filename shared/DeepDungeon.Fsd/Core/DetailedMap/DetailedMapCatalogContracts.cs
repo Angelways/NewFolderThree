@@ -459,10 +459,33 @@ public static class DetailedMapCatalogContract
         }
     }
 
+    public const string FinalReleaseId = "final";
+
+    public static bool IsFinalReleaseId(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+            return false;
+        if (string.Equals(value, FinalReleaseId, StringComparison.Ordinal))
+            return true;
+        if (value.StartsWith(FinalReleaseId + ".", StringComparison.Ordinal) &&
+            int.TryParse(
+                value.AsSpan(FinalReleaseId.Length + 1),
+                NumberStyles.None,
+                CultureInfo.InvariantCulture,
+                out int sequence) &&
+            sequence > 0)
+        {
+            return true;
+        }
+        return false;
+    }
+
     public static bool IsReleaseId(string value)
     {
         if (string.IsNullOrEmpty(value))
             return false;
+        if (IsFinalReleaseId(value))
+            return true;
         int separator = value.LastIndexOf('.');
         if (separator != 10 ||
             !DateOnly.TryParseExact(

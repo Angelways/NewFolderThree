@@ -474,20 +474,29 @@ internal sealed partial class FarmingScenario(FarmingSession session,
             else
             {
                 _creatingSave = true;
+                var replacementProtected = BuildProtectedSlotPredicate();
                 _entry = new(_dungeon, session.NextFloor, preferredSlot: session.RequiredEmptySlot ?? 0,
                     replacementSlot: session.RequiredEmptySlot.HasValue ? null
                         : ctx.Configuration.Farming.AutoDeleteSaveWhenFull
                             ? (ctx.Configuration.Farming.FullSaveDeletionSlot == 0 ? 0 : 1) : null,
-                    strictSlot: session.RequiredEmptySlot.HasValue);
+                    strictSlot: session.RequiredEmptySlot.HasValue,
+                    isReplacementProtected: replacementProtected);
             }
             _entry.Prepare(ctx);
         }
         var entry = _entry.Update();
         if (entry.Outcome == EntryOutcome.SaveSlotsFull && _entry.ReplacementCandidate is { } candidate)
         {
+            var replacementProtected = BuildProtectedSlotPredicate();
             if (session.IsPausedSlotProtected?.Invoke(candidate.Index) == true)
             {
                 ctx.StatusLine = $"第 {candidate.Index + 1} 槽是可繼續的暫停存檔，無法自動清理。";
+                ctx.StatusIsError = true;
+                return false;
+            }
+            if (replacementProtected?.Invoke(candidate) == true)
+            {
+                ctx.StatusLine = $"第 {candidate.Index + 1} 槽已達目標層並受保留保護，不會自動清理。";
                 ctx.StatusIsError = true;
                 return false;
             }
@@ -496,9 +505,9 @@ internal sealed partial class FarmingScenario(FarmingSession session,
             _freeSaveSlotStartedAt = Environment.TickCount64;
             _freeSaveSlot = new(_dungeon, candidate.Index, slots =>
                 session.IsPausedSlotProtected?.Invoke(candidate.Index) != true &&
-                SaveSlotReplacementPolicy.IsStillEligible(slots, candidate)
+                SaveSlotReplacementPolicy.IsStillEligible(slots, candidate, replacementProtected)
                     ? null
-                    : "存檔列表已變更，已停止自動清理。");
+                    : "存檔列表已變更或該槽為保留存檔，已停止自動清理。");
             _freeSaveSlot.Prepare(ctx);
             return false;
         }

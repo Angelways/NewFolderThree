@@ -110,8 +110,7 @@ internal sealed partial class CombatRecovery : IDisposable
         bool connected, in DeepDungeonStateSnapshot duty)
     {
         var now = Environment.TickCount64;
-        if (fsdActive != wasFsdActive)
-            monitoringEnabled = fsdActive;
+        monitoringEnabled = fsdActive;
         wasFsdActive = fsdActive;
 
         var player = connected && clientState.IsLoggedIn ? objects.LocalPlayer : null;

@@ -14,6 +14,13 @@ internal sealed partial class FarmingScenario
     private ulong _secondCharacter;
     private uint _secondJob;
 
+    private Func<SaveSlotSnapshot, bool>? BuildProtectedSlotPredicate() =>
+        session.Plan.KeepSave
+            ? slot => session.IsPausedSlotProtected?.Invoke(slot.Index) == true ||
+                      session.FirstPreservedSlot == slot.Index ||
+                      SecondSavePolicy.IsTargetPreserved(session.Plan, slot)
+            : null;
+
     private bool PrepareSecondSave(RunContext ctx, IFramework framework)
     {
         int index = session.PendingSecondSlot!.Value;
@@ -57,7 +64,7 @@ internal sealed partial class FarmingScenario
             {
                 _secondDelete = new(_dungeon, index, rows =>
                     SecondSavePolicy.CanRebuild(session.Plan, slot, rows)
-                        ? null : "團滅存檔內容已變更，停止刪除。");
+                        ? null : "另一槽存檔內容已變更，停止清空。");
                 _secondDelete.Prepare(ctx);
             }
             if (!_secondDelete.Update(framework) || ctx.StatusIsError) return false;
